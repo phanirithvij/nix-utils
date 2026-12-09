@@ -7,6 +7,7 @@
 # USAGE:
 # hydra-build-status.py --file <PACKAGES-FILE.json> --platforms=[PLATFORM,PLATFORM,...] [--failed-only]
 
+import os
 import sys
 from getopt import getopt
 
@@ -16,8 +17,9 @@ import time
 import datetime
 from bs4 import BeautifulSoup
 
-USER_AGENT="hydra-build-status.py; Nix Geospatial team; Ivan Mincik (@imincik)"
+USER_AGENT = "hydra-build-status.py; Nix Geospatial team; Ivan Mincik (@imincik)"
 HYDRA_URL = "https://hydra.nixos.org"
+CACHE_URL = "https://cache.nixos.org"
 OK_STATUSES = ["Succeeded", "Cancelled", "No data", "No recent data"]
 
 opts, args = getopt(sys.argv[1:], "f:p:x", ["file=", "platforms=", "failed-only"])
@@ -36,15 +38,21 @@ for opt, arg in opts:
         failed_only = True
 
 # list of packages
-with open(pkgs_file, 'r') as file:
+with open(pkgs_file, "r") as file:
     pkgs = json.load(file)
 
 
 def print_header(platform):
     print(f"\n### PLATFORM: {platform}\n")
-    print("| {f1: <50} | {f2: <20} | {f3: <80} |".format(f1="PACKAGE", f2="STATUS", f3="URL"))
-    print("| {sep: <50} | {sep: <20} | {sep: <80} |".format(sep=20*"-"))
+    print(
+        "| {f1: <50} | {f2: <20} | {f3: <80} |".format(
+            f1="PACKAGE", f2="STATUS", f3="URL"
+        )
+    )
+    print("| {sep: <50} | {sep: <20} | {sep: <80} |".format(sep=20 * "-"))
 
+
+session = requests.Session()
 
 exit_code = 0
 for platform in platforms:
@@ -55,29 +63,51 @@ for platform in platforms:
         header_printed = True
 
     for pkg in pkgs:
-        headers = {'User-Agent': USER_AGENT}
-        url = f"{HYDRA_URL}/job/nixpkgs/trunk/{pkg}.{platform}/all"
-        page = requests.get(url, headers=headers)
+        headers = {"User-Agent": USER_AGENT}
+        pkg_name = pkg["name"] if isinstance(pkg, dict) else pkg
+        pkg_path = (
+            pkg.get("path")
+            if isinstance(pkg, dict) and pkg.get("system") in (None, platform)
+            else None
+        )
 
-        soup = BeautifulSoup(page.content, "html.parser")
+        build_status = None
+        if pkg_path:
+            store_hash = os.path.basename(pkg_path).split("-", 1)[0]
+            url = f"{CACHE_URL}/{store_hash}.narinfo"
+            try:
+                if session.head(url, headers=headers).status_code == 200:
+                    build_status = "Succeeded"
+            except requests.RequestException:
+                pass
 
-        results_table = soup.find("table", class_="table")
-        build_results = results_table.find_all("tr")
+        if build_status is None:
+            url = f"{HYDRA_URL}/job/nixpkgs/unstable/{pkg_name}.{platform}/all"
+            page = session.get(url, headers=headers)
 
-        if len(build_results) > 1:
-            build_result = build_results[1].find_all("td")
+            soup = BeautifulSoup(page.content, "html.parser")
 
-            now_time = datetime.datetime.now()
-            build_time = datetime.datetime.fromtimestamp(int(build_result[2].time["data-timestamp"]))
+            results_table = soup.find("table", class_="table")
+            build_results = results_table.find_all("tr") if results_table else []
 
-            # Ignore too old builds.
-            # For example: https://hydra.nixos.org/job/nixpkgs/trunk/qgis.x86_64-darwin/all
-            if (now_time - build_time).days < 365:
-                build_status = build_result[0].img["alt"]
+            if len(build_results) > 1:
+                build_result = build_results[1].find_all("td")
+
+                now_time = datetime.datetime.now()
+                build_time = datetime.datetime.fromtimestamp(
+                    int(build_result[2].time["data-timestamp"])
+                )
+
+                # Ignore too old builds.
+                # For example: https://hydra.nixos.org/job/nixpkgs/unstable/qgis.x86_64-darwin/all
+                if (now_time - build_time).days < 365:
+                    build_status = build_result[0].img["alt"]
+                else:
+                    build_status = "No recent data"
             else:
-                build_status = "No recent data"
-        else:
-            build_status = "No data"
+                build_status = "No data"
+
+            time.sleep(1)  # don't overload Hydra
 
         is_ok = build_status in OK_STATUSES
 
@@ -89,8 +119,6 @@ for platform in platforms:
                 print_header(platform)
                 header_printed = True
 
-            print(f"| {pkg: <50} | {build_status: <20} | {url: <80} |")
-
-        time.sleep(1)  # don't overload Hydra
+            print(f"| {pkg_name: <50} | {build_status: <20} | {url: <80} |")
 
 sys.exit(exit_code)
