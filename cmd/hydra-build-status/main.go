@@ -5,559 +5,432 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
-	"math/rand"
-	"net/http"
 	"os"
-	"path/filepath"
-	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-const (
-	defaultUserAgent = "hydra-build-status/2.0 (+https://github.com/imincik/nix-utils; friendly Nix CI bot)"
-	defaultHydraURL  = "https://hydra.nixos.org"
-	defaultCacheURL  = "https://cache.nixos.org"
-)
+const defaultUserAgent = "hydra-build-status/0.3.0 (+https://github.com/imincik/nix-utils; NGI build tracker)"
 
-var (
-	// statusImgRe extracts the alt text from the Hydra build status image.
-	statusImgRe = regexp.MustCompile(`<img[^>]+class=["']build-status["'][^>]*alt=["']([^"']+)["']|<img[^>]+alt=["']([^"']+)["'][^>]*class=["']build-status["']`)
-	// timestampRe extracts the build timestamp from Hydra's <time> tag.
-	timestampRe = regexp.MustCompile(`<time[^>]+data-timestamp=["']([0-9]+)["']`)
+type stringListFlag []string
 
-	// okStatuses are build statuses that are not considered failures.
-	okStatuses = map[string]bool{
-		"Succeeded":          true,
-		"Succeeded (cached)": true,
-		"Cancelled":          true,
-		"No data":            true,
-		"No recent data":     true,
-	}
-)
-
-type PackageItem struct {
-	Name   string `json:"name"`
-	Path   string `json:"path,omitempty"`
-	System string `json:"system,omitempty"`
+func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringListFlag) Set(val string) error {
+	*s = append(*s, val)
+	return nil
 }
 
-type CheckResult struct {
-	Name   string
-	Status string
-	URL    string
-	IsOK   bool
-}
-
-// Config holds runtime CLI options.
 type Config struct {
+	Team          string
 	File          string
+	Channels      []string
 	Platforms     []string
 	FailedOnly    bool
+	ShowBroken    bool
 	Project       string
 	Jobset        string
+	JobPrefix     string
+	ChannelsURL   string
 	CacheURL      string
+	HydraURL      string
 	NoCache       bool
 	CacheOnly     bool
 	Workers       int
+	EvalWorkers   int
 	HydraInterval time.Duration
+	Format        string
 	Verbose       bool
+	SourceMap     map[string]string
+}
+
+type CheckEntry struct {
+	Channel  string `json:"channel"`
+	Platform string `json:"platform"`
+	Package  string `json:"package"`
+	Status   string `json:"status"`
+	URL      string `json:"url"`
+	OK       bool   `json:"ok"`
 }
 
 func parseFlags() Config {
 	var (
-		fileFlag, fileShort           string
-		platformsFlag, platformsShort string
-		failedOnly, failedOnlyShort   bool
-		projectFlag                   string
-		jobsetFlag                    string
-		cacheURLFlag                  string
-		noCacheFlag                   bool
-		cacheOnlyFlag                 bool
-		workersFlag                   int
-		hydraIntervalFlag             time.Duration
-		verboseFlag                   bool
+		teamFlag          string
+		fileFlag          string
+		fileShort         string
+		channelsFlag      string
+		platformsFlag     string
+		platformsShort    string
+		failedOnly        bool
+		failedOnlyShort   bool
+		showBroken        bool
+		projectFlag       string
+		jobsetFlag        string
+		jobPrefixFlag     string
+		channelsURLFlag   string
+		cacheURLFlag      string
+		hydraURLFlag      string
+		noCacheFlag       bool
+		cacheOnlyFlag     bool
+		workersFlag       int
+		evalWorkersFlag   int
+		hydraIntervalFlag time.Duration
+		formatFlag        string
+		verboseFlag       bool
+		verboseShort      bool
+		sources           stringListFlag
 	)
 
-	flag.StringVar(&fileFlag, "file", "", "Path to packages JSON file")
+	flag.StringVar(&teamFlag, "team", "", "Nixpkgs maintainers team name to evaluate across channels (e.g. ngi)")
+	flag.StringVar(&fileFlag, "file", "", "Path to pre-generated packages JSON file")
 	flag.StringVar(&fileShort, "f", "", "Path to packages JSON file (shorthand)")
 
-	flag.StringVar(&platformsFlag, "platforms", "x86_64-linux,aarch64-linux,x86_64-darwin,aarch64-darwin", "Comma-separated list of platforms")
-	flag.StringVar(&platformsShort, "p", "", "Comma-separated list of platforms (shorthand)")
+	flag.StringVar(&channelsFlag, "channels", "master,nixos-unstable,nixos-26.11,nixos-26.05", "Comma-separated channels to check")
+	flag.StringVar(&platformsFlag, "platforms", strings.Join(defaultPlatforms, ","), "Comma-separated platforms (x86_64-darwin is always ignored)")
+	flag.StringVar(&platformsShort, "p", "", "Comma-separated platforms (shorthand)")
 
 	flag.BoolVar(&failedOnly, "failed-only", false, "Only print failing packages")
 	flag.BoolVar(&failedOnlyShort, "x", false, "Only print failing packages (shorthand)")
+	flag.BoolVar(&showBroken, "show-broken", false, "Include meta.broken packages during --team evaluation")
 
-	flag.StringVar(&projectFlag, "project", "nixpkgs", "Hydra project name")
-	flag.StringVar(&jobsetFlag, "jobset", "unstable", "Hydra jobset name")
+	flag.StringVar(&projectFlag, "project", "nixpkgs", "Hydra project when using --file directly without --channels routing")
+	flag.StringVar(&jobsetFlag, "jobset", "unstable", "Hydra jobset when using --file directly")
+	flag.StringVar(&jobPrefixFlag, "job-prefix", "", "Hydra job prefix when using --file directly (e.g. 'nixpkgs.')")
+
+	flag.StringVar(&channelsURLFlag, "channels-url", defaultChannelsURL, "Base URL for NixOS channels store-paths.xz")
 	flag.StringVar(&cacheURLFlag, "cache-url", defaultCacheURL, "Nix binary cache URL")
-	flag.BoolVar(&noCacheFlag, "no-cache", false, "Disable binary cache pre-check and query Hydra directly")
-	flag.BoolVar(&cacheOnlyFlag, "cache-only", false, "Only check binary cache, never query Hydra")
-	flag.IntVar(&workersFlag, "workers", 16, "Concurrency for binary cache HEAD requests")
-	flag.DurationVar(&hydraIntervalFlag, "hydra-interval", 1000*time.Millisecond, "Minimum interval between consecutive Hydra requests")
-	flag.BoolVar(&verboseFlag, "verbose", false, "Enable verbose log output")
+	flag.StringVar(&hydraURLFlag, "hydra-url", defaultHydraURL, "Hydra base URL")
+	flag.BoolVar(&noCacheFlag, "no-cache", false, "Skip store-paths.xz and narinfo checks; query Hydra directly")
+	flag.BoolVar(&cacheOnlyFlag, "cache-only", false, "Only check store-paths.xz and narinfo; never query Hydra")
+	flag.IntVar(&workersFlag, "workers", 16, "Concurrency for narinfo HEAD checks")
+	flag.IntVar(&evalWorkersFlag, "eval-workers", 2, "Concurrency for nix eval across channels")
+	flag.DurationVar(&hydraIntervalFlag, "hydra-interval", time.Second, "Minimum interval between Hydra requests")
+	flag.StringVar(&formatFlag, "format", "markdown", "Output format: markdown or json")
+	flag.BoolVar(&verboseFlag, "verbose", false, "Print progress details to stderr")
+	flag.BoolVar(&verboseShort, "v", false, "Print progress details to stderr (shorthand)")
+	flag.Var(&sources, "source", "Override nixpkgs source for a channel or eval key, e.g. --source master=/path/to/nixpkgs")
 
 	flag.Parse()
 
-	f := fileFlag
-	if f == "" {
-		f = fileShort
+	filePath := fileFlag
+	if filePath == "" {
+		filePath = fileShort
 	}
-	if f == "" {
-		fmt.Fprintln(os.Stderr, "Error: --file (-f) argument is required.")
+	if teamFlag == "" && filePath == "" {
+		fmt.Fprintln(os.Stderr, "Error: specify either --team <name> or --file <path>.")
 		flag.Usage()
 		os.Exit(2)
 	}
 
-	p := platformsFlag
+	platInput := platformsFlag
 	if platformsShort != "" {
-		p = platformsShort
+		platInput = platformsShort
 	}
 	var platforms []string
-	for _, plat := range strings.Split(p, ",") {
-		plat = strings.TrimSpace(plat)
-		if plat != "" {
-			platforms = append(platforms, plat)
+	for _, p := range strings.Split(platInput, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" || p == "x86_64-darwin" {
+			continue // x86_64-darwin is explicitly ignored everywhere.
+		}
+		if !slices.Contains(platforms, p) {
+			platforms = append(platforms, p)
 		}
 	}
 
-	fo := failedOnly || failedOnlyShort
+	var channels []string
+	for _, ch := range strings.Split(channelsFlag, ",") {
+		ch = strings.TrimSpace(ch)
+		if ch != "" {
+			channels = append(channels, ch)
+		}
+	}
+
+	sourceMap := make(map[string]string)
+	for _, entry := range sources {
+		parts := strings.SplitN(entry, "=", 2)
+		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+			sourceMap[parts[0]] = parts[1]
+		}
+	}
 
 	return Config{
-		File:          f,
+		Team:          teamFlag,
+		File:          filePath,
+		Channels:      channels,
 		Platforms:     platforms,
-		FailedOnly:    fo,
+		FailedOnly:    failedOnly || failedOnlyShort,
+		ShowBroken:    showBroken,
 		Project:       projectFlag,
 		Jobset:        jobsetFlag,
+		JobPrefix:     jobPrefixFlag,
+		ChannelsURL:   strings.TrimRight(channelsURLFlag, "/"),
 		CacheURL:      strings.TrimRight(cacheURLFlag, "/"),
+		HydraURL:      strings.TrimRight(hydraURLFlag, "/"),
 		NoCache:       noCacheFlag,
 		CacheOnly:     cacheOnlyFlag,
 		Workers:       workersFlag,
+		EvalWorkers:   max(1, evalWorkersFlag),
 		HydraInterval: hydraIntervalFlag,
-		Verbose:       verboseFlag,
+		Format:        strings.ToLower(formatFlag),
+		Verbose:       verboseFlag || verboseShort,
+		SourceMap:     sourceMap,
 	}
-}
-
-// loadPackages normalizes various JSON shapes into []PackageItem.
-func loadPackages(filePath string) ([]PackageItem, error) {
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("reading packages file: %w", err)
-	}
-
-	var raw any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("parsing JSON in packages file: %w", err)
-	}
-
-	// Handle top-level object {"packages": [...]}
-	if m, ok := raw.(map[string]any); ok {
-		if pkgsList, hasPkgs := m["packages"]; hasPkgs {
-			raw = pkgsList
-		}
-	}
-
-	var items []PackageItem
-
-	switch v := raw.(type) {
-	case []any:
-		for _, elem := range v {
-			switch e := elem.(type) {
-			case string:
-				items = append(items, PackageItem{Name: e})
-			case map[string]any:
-				var item PackageItem
-				if n, ok := e["name"].(string); ok {
-					item.Name = n
-				} else if n, ok := e["pname"].(string); ok {
-					item.Name = n
-				} else if n, ok := e["attr"].(string); ok {
-					item.Name = n
-				}
-
-				if p, ok := e["path"].(string); ok {
-					item.Path = p
-				} else if p, ok := e["storePath"].(string); ok {
-					item.Path = p
-				} else if p, ok := e["out"].(string); ok {
-					item.Path = p
-				} else if p, ok := e["outPath"].(string); ok {
-					item.Path = p
-				}
-
-				if s, ok := e["system"].(string); ok {
-					item.System = s
-				} else if s, ok := e["platform"].(string); ok {
-					item.System = s
-				}
-
-				if item.Name != "" {
-					items = append(items, item)
-				}
-			}
-		}
-	case map[string]any:
-		for k, val := range v {
-			switch valTyped := val.(type) {
-			case string:
-				items = append(items, PackageItem{Name: k, Path: valTyped})
-			case map[string]any:
-				item := PackageItem{Name: k}
-				if p, ok := valTyped["path"].(string); ok {
-					item.Path = p
-				} else if p, ok := valTyped["storePath"].(string); ok {
-					item.Path = p
-				} else if p, ok := valTyped["out"].(string); ok {
-					item.Path = p
-				} else if p, ok := valTyped["outPath"].(string); ok {
-					item.Path = p
-				}
-				if s, ok := valTyped["system"].(string); ok {
-					item.System = s
-				} else if s, ok := valTyped["platform"].(string); ok {
-					item.System = s
-				}
-				items = append(items, item)
-			default:
-				items = append(items, PackageItem{Name: k})
-			}
-		}
-	default:
-		return nil, fmt.Errorf("unexpected JSON format (expected list or object)")
-	}
-
-	return items, nil
-}
-
-// extractStoreHash returns the 32-character base32 hash from a store path.
-func extractStoreHash(storePath string) string {
-	if storePath == "" {
-		return ""
-	}
-	base := filepath.Base(storePath)
-	parts := strings.SplitN(base, "-", 2)
-	if len(parts) > 0 && len(parts[0]) == 32 {
-		return parts[0]
-	}
-	return ""
-}
-
-// cacheChecker queries cache.nixos.org with HTTP HEAD requests.
-type cacheChecker struct {
-	client   *http.Client
-	cacheURL string
-	workers  int
-}
-
-func newCacheChecker(cacheURL string, workers int) *cacheChecker {
-	transport := &http.Transport{
-		MaxIdleConns:        workers * 2,
-		MaxIdleConnsPerHost: workers,
-		IdleConnTimeout:     90 * time.Second,
-		TLSHandshakeTimeout: 10 * time.Second,
-	}
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   10 * time.Second,
-	}
-	return &cacheChecker{
-		client:   client,
-		cacheURL: cacheURL,
-		workers:  workers,
-	}
-}
-
-// checkAll checks binary cache for all eligible packages concurrently.
-// Returns a map of packageName -> (isCached, narinfoURL).
-func (c *cacheChecker) checkAll(ctx context.Context, pkgs []PackageItem, platform string) map[string]CheckResult {
-	results := make(map[string]CheckResult)
-	var mu sync.Mutex
-
-	type workItem struct {
-		pkg  PackageItem
-		hash string
-	}
-
-	var eligible []workItem
-	for _, p := range pkgs {
-		if p.Path == "" {
-			continue
-		}
-		// If item specified a platform, ensure it matches current platform.
-		if p.System != "" && p.System != platform {
-			continue
-		}
-		h := extractStoreHash(p.Path)
-		if h != "" {
-			eligible = append(eligible, workItem{pkg: p, hash: h})
-		}
-	}
-
-	if len(eligible) == 0 {
-		return results
-	}
-
-	sem := make(chan struct{}, c.workers)
-	var wg sync.WaitGroup
-
-	for _, item := range eligible {
-		wg.Add(1)
-		go func(it workItem) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-
-			url := fmt.Sprintf("%s/%s.narinfo", c.cacheURL, it.hash)
-			req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
-			if err != nil {
-				return
-			}
-			req.Header.Set("User-Agent", defaultUserAgent)
-
-			// Simple retry with jitter for transient network glitches
-			var resp *http.Response
-			for attempt := 0; attempt < 2; attempt++ {
-				resp, err = c.client.Do(req)
-				if err == nil {
-					break
-				}
-				time.Sleep(time.Duration(50+rand.Intn(100)) * time.Millisecond)
-			}
-
-			if err == nil && resp != nil {
-				defer resp.Body.Close()
-				if resp.StatusCode == http.StatusOK {
-					mu.Lock()
-					results[it.pkg.Name] = CheckResult{
-						Name:   it.pkg.Name,
-						Status: "Succeeded",
-						URL:    url,
-						IsOK:   true,
-					}
-					mu.Unlock()
-				}
-			}
-		}(item)
-	}
-
-	wg.Wait()
-	return results
-}
-
-// hydraClient queries Hydra while strictly enforcing polite rate-limiting,
-// exponential backoff on 429/503, and a circuit breaker to prevent DoS.
-type hydraClient struct {
-	client               *http.Client
-	minInterval          time.Duration
-	lastRequest          time.Time
-	consecutiveFailures  int
-	circuitBreakerOpen   bool
-	circuitBreakerReason string
-	mu                   sync.Mutex
-}
-
-func newHydraClient(minInterval time.Duration) *hydraClient {
-	transport := &http.Transport{
-		MaxIdleConns:        5,
-		MaxIdleConnsPerHost: 2,
-		IdleConnTimeout:     90 * time.Second,
-		TLSHandshakeTimeout: 10 * time.Second,
-	}
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   20 * time.Second,
-	}
-	return &hydraClient{
-		client:      client,
-		minInterval: minInterval,
-	}
-}
-
-// queryStatus fetches the latest build status for a job from Hydra.
-func (h *hydraClient) queryStatus(ctx context.Context, project, jobset, pkgName, platform string) (status, jobURL string) {
-	jobURL = fmt.Sprintf("%s/job/%s/%s/%s.%s/all", defaultHydraURL, project, jobset, pkgName, platform)
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	// If circuit breaker is tripped, immediately return without hitting Hydra
-	if h.circuitBreakerOpen {
-		return fmt.Sprintf("Circuit Breaker (%s)", h.circuitBreakerReason), jobURL
-	}
-
-	// Rate limiter: ensure at least minInterval has elapsed since last request
-	elapsed := time.Since(h.lastRequest)
-	if elapsed < h.minInterval {
-		time.Sleep(h.minInterval - elapsed)
-	}
-	h.lastRequest = time.Now()
-
-	// Adaptive retry with exponential backoff on 429 / 503
-	var body []byte
-	var statusCode int
-
-	for attempt := 0; attempt < 3; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, jobURL, nil)
-		if err != nil {
-			return "Request error", jobURL
-		}
-		req.Header.Set("User-Agent", defaultUserAgent)
-
-		resp, err := h.client.Do(req)
-		if err != nil {
-			h.consecutiveFailures++
-			if h.consecutiveFailures >= 3 {
-				h.circuitBreakerOpen = true
-				h.circuitBreakerReason = "Hydra network timeout"
-				fmt.Fprintln(os.Stderr, "WARNING: Consecutive Hydra timeouts. Tripping circuit breaker to avoid DoS.")
-				return "Hydra Timeout (Throttled)", jobURL
-			}
-			time.Sleep(time.Duration(1000*(1<<attempt)+rand.Intn(500)) * time.Millisecond)
-			continue
-		}
-
-		statusCode = resp.StatusCode
-		b, readErr := io.ReadAll(resp.Body)
-		resp.Body.Close()
-
-		if statusCode == http.StatusTooManyRequests || statusCode == http.StatusServiceUnavailable {
-			h.consecutiveFailures++
-			if h.consecutiveFailures >= 3 {
-				h.circuitBreakerOpen = true
-				h.circuitBreakerReason = fmt.Sprintf("HTTP %d", statusCode)
-				fmt.Fprintf(os.Stderr, "WARNING: Hydra returned HTTP %d repeatedly. Tripping circuit breaker to prevent DoS.\n", statusCode)
-				return fmt.Sprintf("Throttled (HTTP %d)", statusCode), jobURL
-			}
-
-			// Respect Retry-After if provided, else exponential backoff with jitter
-			retryWait := time.Duration(2*(1<<attempt))*time.Second + time.Duration(rand.Intn(500))*time.Millisecond
-			if ra := resp.Header.Get("Retry-After"); ra != "" {
-				if s, err := strconv.Atoi(ra); err == nil && s > 0 && s < 60 {
-					retryWait = time.Duration(s) * time.Second
-				}
-			}
-			time.Sleep(retryWait)
-			continue
-		}
-
-		if readErr != nil {
-			return "Read error", jobURL
-		}
-
-		// Reset consecutive failures on success
-		h.consecutiveFailures = 0
-		body = b
-		break
-	}
-
-	if statusCode != http.StatusOK {
-		if statusCode == 0 {
-			return "Connection error", jobURL
-		}
-		return fmt.Sprintf("HTTP %d", statusCode), jobURL
-	}
-
-	html := string(body)
-	match := statusImgRe.FindStringSubmatch(html)
-	if len(match) == 0 {
-		return "No data", jobURL
-	}
-
-	st := match[1]
-	if st == "" && len(match) > 2 {
-		st = match[2]
-	}
-
-	tsMatch := timestampRe.FindStringSubmatch(html)
-	if len(tsMatch) > 1 {
-		ts, err := strconv.ParseInt(tsMatch[1], 10, 64)
-		if err == nil {
-			buildTime := time.Unix(ts, 0)
-			if time.Since(buildTime) > 365*24*time.Hour {
-				return "No recent data", jobURL
-			}
-		}
-	}
-
-	return st, jobURL
-}
-
-func printHeader(platform string) {
-	fmt.Printf("\n### PLATFORM: %s\n\n", platform)
-	fmt.Printf("| %-50s | %-20s | %-80s |\n", "PACKAGE", "STATUS", "URL")
-	fmt.Printf("| %-50s | %-20s | %-80s |\n", strings.Repeat("-", 20), strings.Repeat("-", 20), strings.Repeat("-", 20))
 }
 
 func main() {
 	cfg := parseFlags()
+	ctx := context.Background()
 
-	pkgs, err := loadPackages(cfg.File)
+	cache := newCacheLookup(cfg.ChannelsURL, cfg.CacheURL, cfg.Workers)
+	hydra := newHydraClient(cfg.HydraURL, cfg.HydraInterval)
+
+	var entries []CheckEntry
+	var err error
+
+	if cfg.Team != "" {
+		entries, err = runTeamMultiChannel(ctx, cfg, cache, hydra)
+	} else {
+		entries, err = runSingleFile(ctx, cfg, cache, hydra)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(2)
 	}
 
+	hasFailure := false
+	for _, e := range entries {
+		if !e.OK {
+			hasFailure = true
+			break
+		}
+	}
+
+	if cfg.Format == "json" {
+		printJSON(entries, cfg.FailedOnly)
+	} else {
+		printMarkdown(entries, cfg.FailedOnly)
+	}
+
+	if hasFailure {
+		os.Exit(1)
+	}
+}
+
+func runSingleFile(ctx context.Context, cfg Config, cache *CacheLookup, hydra *HydraClient) ([]CheckEntry, error) {
+	allItems, err := loadPackagesFile(cfg.File)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Verbose {
-		fmt.Fprintf(os.Stderr, "Loaded %d packages from %s\n", len(pkgs), cfg.File)
+		fmt.Fprintf(os.Stderr, "Loaded %d entries from %s\n", len(allItems), cfg.File)
 	}
 
-	ctx := context.Background()
-	cache := newCacheChecker(cfg.CacheURL, cfg.Workers)
-	hydra := newHydraClient(cfg.HydraInterval)
-
-	exitCode := 0
-
+	var entries []CheckEntry
 	for _, platform := range cfg.Platforms {
-		headerPrinted := false
-
-		if !cfg.FailedOnly {
-			printHeader(platform)
-			headerPrinted = true
+		items := packagesForPlatform(allItems, platform)
+		route := PlatformRoute{
+			HydraProject: cfg.Project,
+			HydraJobset:  cfg.Jobset,
+			JobPrefix:    cfg.JobPrefix,
 		}
+		res := checkTarget(ctx, cfg, cache, hydra, cfg.Jobset, platform, route, items)
+		entries = append(entries, res...)
+	}
+	return entries, nil
+}
 
-		// Phase 1: Fast CDN Binary Cache Pre-Check
-		var cachedResults map[string]CheckResult
-		if !cfg.NoCache {
-			cachedResults = cache.checkAll(ctx, pkgs, platform)
-			if cfg.Verbose {
-				fmt.Fprintf(os.Stderr, "[%s] Found %d packages cached on %s\n", platform, len(cachedResults), cfg.CacheURL)
-			}
-		} else {
-			cachedResults = make(map[string]CheckResult)
-		}
+func runTeamMultiChannel(ctx context.Context, cfg Config, cache *CacheLookup, hydra *HydraClient) ([]CheckEntry, error) {
+	targets, err := selectChannels(cfg.Channels)
+	if err != nil {
+		return nil, err
+	}
 
-		// Phase 2: Process all packages in stable order, falling back to Hydra for cache misses
-		for _, pkg := range pkgs {
-			var status, finalURL string
+	type plannedRoute struct {
+		channel string
+		arch    string
+		route   PlatformRoute
+		source  string
+	}
 
-			if res, ok := cachedResults[pkg.Name]; ok {
-				status = res.Status
-				finalURL = res.URL
-			} else if cfg.CacheOnly {
-				status = "Not cached"
-				finalURL = fmt.Sprintf("%s/job/%s/%s/%s.%s/all", defaultHydraURL, cfg.Project, cfg.Jobset, pkg.Name, platform)
-			} else {
-				// Cache miss or no store path: query Hydra with polite rate-limiting & backoff
-				status, finalURL = hydra.queryStatus(ctx, cfg.Project, cfg.Jobset, pkg.Name, platform)
-			}
+	var plan []plannedRoute
+	neededSystemsBySource := make(map[string][]string)
 
-			isOK := okStatuses[status]
-			if !isOK {
-				exitCode = 1
+	for _, target := range targets {
+		for _, arch := range cfg.Platforms {
+			route, ok := target.Routes[arch]
+			if !ok {
+				continue
 			}
 
-			if !cfg.FailedOnly || !isOK {
-				if !headerPrinted {
-					printHeader(platform)
-					headerPrinted = true
+			if route.CheckEOL {
+				active, reason := isJobsetActive(ctx, cache.client, cfg.HydraURL, route.HydraProject, route.HydraJobset)
+				if !active {
+					fmt.Fprintf(os.Stderr, "Skipping %s (%s): %s\n", target.Name, arch, reason)
+					continue
 				}
-				fmt.Printf("| %-50s | %-20s | %-80s |\n", pkg.Name, status, finalURL)
+			}
+
+			src := route.EvalURL
+			if override, ok := cfg.SourceMap[target.Name+":"+arch]; ok {
+				src = override
+			} else if override, ok := cfg.SourceMap[route.ChannelName]; ok {
+				src = override
+			} else if override, ok := cfg.SourceMap[target.Name]; ok {
+				src = override
+			}
+
+			plan = append(plan, plannedRoute{
+				channel: target.Name,
+				arch:    arch,
+				route:   route,
+				source:  src,
+			})
+			if !slices.Contains(neededSystemsBySource[src], arch) {
+				neededSystemsBySource[src] = append(neededSystemsBySource[src], arch)
 			}
 		}
 	}
 
-	os.Exit(exitCode)
+	// Evaluate all distinct nixpkgs sources with bounded concurrency.
+	evalResults := make(map[string][]PackageItem)
+	var evalMu sync.Mutex
+	var evalErr error
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, cfg.EvalWorkers)
+
+	for src, systems := range neededSystemsBySource {
+		wg.Add(1)
+		go func(source string, syss []string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			if cfg.Verbose {
+				fmt.Fprintf(os.Stderr, "[eval] team=%s systems=%v source=%s\n", cfg.Team, syss, source)
+			}
+			items, err := evaluateTeamPackages(ctx, source, cfg.Team, syss, cfg.ShowBroken)
+			evalMu.Lock()
+			if err != nil && evalErr == nil {
+				evalErr = err
+			} else if err == nil {
+				evalResults[source] = items
+			}
+			evalMu.Unlock()
+		}(src, systems)
+	}
+	wg.Wait()
+	if evalErr != nil {
+		return nil, evalErr
+	}
+
+	// Run cache + Hydra verification per planned (channel, arch).
+	var entries []CheckEntry
+	for _, step := range plan {
+		items := packagesForEvaluatedPlatform(evalResults[step.source], step.arch)
+		res := checkTarget(ctx, cfg, cache, hydra, step.channel, step.arch, step.route, items)
+		entries = append(entries, res...)
+	}
+	return entries, nil
+}
+
+func checkTarget(
+	ctx context.Context,
+	cfg Config,
+	cache *CacheLookup,
+	hydra *HydraClient,
+	channel string,
+	platform string,
+	route PlatformRoute,
+	items []PackageItem,
+) []CheckEntry {
+	var hits map[string]string
+	if !cfg.NoCache {
+		hits = cache.CheckPackages(ctx, route.ChannelName, items, cfg.Verbose)
+	} else {
+		hits = make(map[string]string)
+	}
+
+	results := make([]CheckEntry, 0, len(items))
+	hydraQueries := 0
+	failures := 0
+
+	for _, item := range items {
+		var status, finalURL string
+
+		if narURL, ok := hits[item.Name]; ok {
+			status = "Succeeded"
+			finalURL = narURL
+		} else if cfg.CacheOnly {
+			status = "Not cached"
+			finalURL = fmt.Sprintf("%s/job/%s/%s/%s%s.%s/all",
+				cfg.HydraURL, route.HydraProject, route.HydraJobset, route.JobPrefix, item.Name, platform)
+		} else {
+			hydraQueries++
+			status, finalURL = hydra.QueryBuildStatus(
+				ctx, route.HydraProject, route.HydraJobset, route.JobPrefix, item.Name, platform,
+			)
+		}
+
+		isOK := okStatuses[status]
+		if !isOK {
+			failures++
+		}
+
+		results = append(results, CheckEntry{
+			Channel:  channel,
+			Platform: platform,
+			Package:  item.Name,
+			Status:   status,
+			URL:      finalURL,
+			OK:       isOK,
+		})
+	}
+
+	if cfg.Verbose {
+		fmt.Fprintf(os.Stderr, "[%s/%s] total=%d cached=%d hydra=%d failed=%d\n",
+			channel, platform, len(items), len(hits), hydraQueries, failures)
+	}
+
+	return results
+}
+
+func printMarkdown(entries []CheckEntry, failedOnly bool) {
+	type groupKey struct {
+		channel  string
+		platform string
+	}
+
+	var current groupKey
+	headerPrinted := false
+
+	for _, e := range entries {
+		if failedOnly && e.OK {
+			continue
+		}
+		key := groupKey{channel: e.Channel, platform: e.Platform}
+		if key != current || !headerPrinted {
+			current = key
+			headerPrinted = true
+			fmt.Printf("\n### %s (%s)\n\n", e.Channel, e.Platform)
+			fmt.Printf("| %-50s | %-20s | %-80s |\n", "PACKAGE", "STATUS", "URL")
+			fmt.Printf("| %-50s | %-20s | %-80s |\n", strings.Repeat("-", 20), strings.Repeat("-", 20), strings.Repeat("-", 20))
+		}
+		fmt.Printf("| %-50s | %-20s | %-80s |\n", e.Package, e.Status, e.URL)
+	}
+}
+
+func printJSON(entries []CheckEntry, failedOnly bool) {
+	out := entries
+	if failedOnly {
+		out = make([]CheckEntry, 0)
+		for _, e := range entries {
+			if !e.OK {
+				out = append(out, e)
+			}
+		}
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(out)
 }

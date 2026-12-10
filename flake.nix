@@ -11,7 +11,6 @@
       systems = [
         "x86_64-linux"
         "aarch64-linux"
-        "x86_64-darwin"
         "aarch64-darwin"
       ];
 
@@ -26,18 +25,21 @@
         {
           hydra-build-status = pkgs.buildGoModule {
             pname = "hydra-build-status";
-            version = "0.2.0";
+            version = "0.3.0";
             src = ./.;
-            vendorHash = null;
+            subPackages = [ "cmd/hydra-build-status" ];
+            vendorHash = "sha256-BX4Y6g51jPE7IbePSnqGUqhDQyFvGYhahMn95qpSOiQ=";
             env.CGO_ENABLED = 0;
 
             meta = {
-              description = "Report last Hydra build status for given platforms and packages with zero-DoS cache pre-checking";
+              description = "Report Hydra build status across NixOS/Nixpkgs channels using store-paths.xz and cache pre-checks";
               homepage = "https://github.com/imincik/nix-utils";
               license = pkgs.lib.licenses.mit;
               mainProgram = "hydra-build-status";
             };
           };
+
+          default = self.packages.${system}.hydra-build-status;
 
           package-versions = pkgs.python3Packages.buildPythonApplication {
             pname = "package-versions";
