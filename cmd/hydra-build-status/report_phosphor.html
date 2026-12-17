@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>{{.Title}}</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050709;
+      --panel: #0a0d11;
+      --panel-2: #0f141a;
+      --line: #1a212b;
+      --line-hi: #2d3848;
+      --text: #dce3ec;
+      --muted: #6f7c8c;
+      --ok: #268f4b;
+      --ok-bright: #3dd170;
+      --fail: #f45650;
+      --eval: #e7b944;
+      --dep: #67717d;
+      --none: #141a22;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .frame {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 20px 48px;
+    }
+
+    .hdr {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      padding: 12px 16px;
+      margin-bottom: 14px;
+    }
+
+    .hdr-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .hdr-meta {
+      color: var(--muted);
+      font-size: 11px;
+      margin-top: 2px;
+    }
+
+    .hdr-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .kbd {
+      border: 1px solid var(--line-hi);
+      background: var(--panel-2);
+      color: var(--muted);
+      padding: 1px 5px;
+      font-size: 10px;
+    }
+
+    .t-input, .t-btn {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--line-hi);
+      padding: 5px 9px;
+      font-family: var(--mono);
+      font-size: 12px;
+      outline: none;
+    }
+    .t-input { width: 205px; }
+    .t-input:focus { border-color: #546987; }
+    .t-btn { cursor: pointer; color: var(--muted); }
+    .t-btn:hover { color: var(--text); border-color: #546987; }
+    .t-btn.active { background: var(--panel-2); color: var(--text); border-color: #546987; }
+
+    .counters {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      border: 1px solid var(--line);
+      background: var(--panel);
+      margin-bottom: 14px;
+    }
+
+    .cnt {
+      padding: 10px 14px;
+      border-right: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    .cnt:last-child { border-right: none; }
+    .cnt-lbl { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    .cnt-num { font-size: 18px; font-weight: 700; }
+    .ok-c { color: var(--ok-bright); }
+    .fail-c { color: var(--fail); }
+    .eval-c { color: var(--eval); }
+    .dep-c { color: #9ea8b5; }
+
+    .grid-stack {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      margin-bottom: 14px;
+    }
+
+    .arch-pane {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    .arch-pane:last-child { border-bottom: none; }
+
+    .pane-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .pane-name {
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .pane-stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .stat-btn {
+      background: var(--bg);
+      border: 1px solid var(--line-hi);
+      padding: 2px 7px;
+      font-family: var(--mono);
+      font-size: 11px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .stat-btn:hover { border-color: #546987; }
+    .stat-btn.off {
+      opacity: 0.36;
+      text-decoration: line-through;
+    }
+
+    .rows-wrap {
+      overflow-x: auto;
+      padding: 2px 0;
+    }
+
+    .ch-line {
+      display: grid;
+      grid-template-columns: 116px 1fr;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 4px;
+      min-width: min(580px, calc(var(--cols) * 14px));
+    }
+    .ch-line:last-child { margin-bottom: 0; }
+
+    .ch-lbl {
+      text-align: right;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .slashes {
+      display: grid;
+      grid-template-columns: repeat(var(--cols), minmax(2px, 1fr));
+      max-width: calc(var(--cols) * 28px);
+      gap: 2px;
+      align-items: center;
+    }
+
+    .sl {
+      display: block;
+      height: 13px;
+      transform: skewX(-14deg);
+      border-radius: 1px;
+      text-decoration: none;
+      transition: transform 60ms ease, opacity 80ms ease;
+    }
+    .sl.ok { background: var(--ok); opacity: 0.72; }
+    .sl.fail { background: var(--fail); }
+    .sl.eval { background: var(--eval); }
+    .sl.dep { background: var(--dep); }
+    .sl.none { background: var(--none); pointer-events: none; }
+
+    .sl.dim { opacity: 0.12 !important; }
+    .sl.col-hidden { display: none !important; }
+    .sl.kind-muted { opacity: 0.07 !important; pointer-events: none; }
+    .sl.cross {
+      transform: skewX(-14deg) scaleY(1.38);
+      opacity: 1 !important;
+      outline: 1px solid #ffffff;
+      z-index: 4;
+    }
+
+    .crosshair-box {
+      border: 1px solid var(--line-hi);
+      background: var(--panel);
+      padding: 12px 16px;
+      margin-bottom: 14px;
+    }
+
+    .crosshair-hdr {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      color: var(--muted);
+    }
+
+    .crosshair-pkg {
+      color: var(--text);
+      font-weight: 700;
+      font-size: 13px;
+    }
+
+    .mini-matrix {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px;
+    }
+
+    .mini-card {
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      padding: 8px 10px;
+    }
+    .mini-arch {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .mini-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      padding: 1px 0;
+    }
+    .mini-row a { color: inherit; text-decoration: none; }
+    .mini-row a:hover { text-decoration: underline; }
+
+    .issues-box {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      padding: 12px 16px;
+    }
+    .issues-hdr {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .issues-hdr h2 {
+      margin: 0;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td {
+      text-align: left;
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--line);
+    }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    tr:hover td { background: var(--panel-2); }
+    a.url { color: #79c0ff; text-decoration: none; }
+    a.url:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <header class="hdr">
+      <div>
+        <div class="hdr-title">{{.Title}} <span style="color:var(--muted);font-weight:400;">[phosphor]</span></div>
+        <div class="hdr-meta">{{.GeneratedAt}} · keys: <span class="kbd">/</span> filter · <span class="kbd">j</span>/<span class="kbd">k</span> step issues · <span class="kbd">Esc</span> unpin</div>
+      </div>
+      <div class="hdr-right">
+        <input id="qInput" class="t-input" type="search" placeholder="/ filter package…" autocomplete="off" />
+        <button id="sortToggle" class="t-btn active" type="button" data-mode="issues">sort:issues</button>
+      </div>
+    </header>
+
+    <section class="counters">
+      <div class="cnt"><span class="cnt-lbl">succeeded</span><span class="cnt-num ok-c">{{.Totals.Succeeded}}</span></div>
+      <div class="cnt"><span class="cnt-lbl">failed</span><span class="cnt-num fail-c">{{.Totals.Failed}}</span></div>
+      <div class="cnt"><span class="cnt-lbl">eval_failed</span><span class="cnt-num eval-c">{{.Totals.EvalFailed}}</span></div>
+      <div class="cnt"><span class="cnt-lbl">dep_failed</span><span class="cnt-num dep-c">{{.Totals.DepFailed}}</span></div>
+    </section>
+
+    <section class="crosshair-box" id="crosshair">
+      <div class="crosshair-hdr">
+        <span id="crossPkg" class="crosshair-pkg">Hover or press j / k to inspect a package across all architectures</span>
+        <span id="crossState"></span>
+      </div>
+      <div class="mini-matrix" id="crossGrid"></div>
+    </section>
+
+    <main class="grid-stack">
+      {{range $arch := .Archs}}
+      <section class="arch-pane" data-arch="{{$arch.Name}}">
+        <div class="pane-top">
+          <span class="pane-name">{{$arch.Name}}</span>
+          <div class="pane-stats">
+            <button class="stat-btn ok-c" type="button" data-toggle-kind="ok" aria-pressed="true" title="Toggle Succeeded">ok={{$arch.Counts.Succeeded}}</button>
+            <button class="stat-btn fail-c" type="button" data-toggle-kind="fail" aria-pressed="true" title="Toggle Failed">fail={{$arch.Counts.Failed}}</button>
+            <button class="stat-btn eval-c" type="button" data-toggle-kind="eval" aria-pressed="true" title="Toggle Eval failed">eval={{$arch.Counts.EvalFailed}}</button>
+            <button class="stat-btn dep-c" type="button" data-toggle-kind="dep" aria-pressed="true" title="Toggle Dependency failed">dep={{$arch.Counts.DepFailed}}</button>
+          </div>
+        </div>
+        <div class="rows-wrap" style="--cols: {{len $arch.Packages}};" data-orig-cols="{{len $arch.Packages}}">
+          {{range $row := $arch.Rows}}
+          <div class="ch-line">
+            <span class="ch-lbl">{{$row.Channel}}</span>
+            <div class="slashes" data-channel="{{$row.Channel}}">
+              {{range $cell := $row.Cells}}
+              {{if eq $cell.Kind "none"}}
+              <span class="sl none" data-pkg="{{$cell.Package}}" data-alpha="{{$cell.AlphaIdx}}" data-issue="{{$cell.IssueIdx}}" data-kind="{{$cell.Kind}}" data-status="{{$cell.Status}}" title="{{$cell.Package}} · {{$row.Channel}}: {{$cell.Status}}"></span>
+              {{else}}
+              <a class="sl {{$cell.Kind}}" href="{{$cell.URL}}" target="_blank" rel="noopener" data-pkg="{{$cell.Package}}" data-alpha="{{$cell.AlphaIdx}}" data-issue="{{$cell.IssueIdx}}" data-kind="{{$cell.Kind}}" data-status="{{$cell.Status}}" title="{{$cell.Package}} · {{$row.Channel}}: {{$cell.Status}}"></a>
+              {{end}}
+              {{end}}
+            </div>
+          </div>
+          {{end}}
+        </div>
+      </section>
+      {{end}}
+    </main>
+
+    <section class="issues-box">
+      <div class="issues-hdr">
+        <h2>Issues ({{len .Issues}})</h2>
+        <div class="hdr-right">
+          <button class="t-btn active" type="button" data-status-filter="all">all</button>
+          <button class="t-btn" type="button" data-status-filter="fail">fail</button>
+          <button class="t-btn" type="button" data-status-filter="eval">eval</button>
+          <button class="t-btn" type="button" data-status-filter="dep">dep</button>
+        </div>
+      </div>
+
+      {{if .Issues}}
+      <table id="issTbl">
+        <thead><tr><th>package</th><th>channel</th><th>arch</th><th>status</th><th>url</th></tr></thead>
+        <tbody>
+          {{range .Issues}}
+          <tr data-pkg="{{.Package}}" data-kind="{{.Kind}}">
+            <td>{{.Package}}</td>
+            <td>{{.Channel}}</td>
+            <td>{{.Platform}}</td>
+            <td class="{{.Kind}}-c">{{.Status}}</td>
+            <td><a class="url" href="{{.URL}}" target="_blank" rel="noopener">{{.ShortURL}}</a></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+      {{end}}
+    </section>
+  </div>
+
+  <script>
+    (() => {
+      const qInput = document.getElementById("qInput");
+      const sortToggle = document.getElementById("sortToggle");
+      const filterBtns = document.querySelectorAll("[data-status-filter]");
+      const crossPkg = document.getElementById("crossPkg");
+      const crossState = document.getElementById("crossState");
+      const crossGrid = document.getElementById("crossGrid");
+
+      let activeKind = "all";
+      let pinnedPkg = "";
+      let issuePkgs = Array.from(new Set(Array.from(document.querySelectorAll("#issTbl tbody tr")).map((r) => r.dataset.pkg)));
+      let issueCursor = -1;
+
+      function colorClass(kind) {
+        if (kind === "ok") return "ok-c";
+        if (kind === "fail") return "fail-c";
+        if (kind === "eval") return "eval-c";
+        if (kind === "dep") return "dep-c";
+        return "";
+      }
+
+      function inspectPkg(pkg, pinned) {
+        document.querySelectorAll(".sl.cross").forEach((el) => el.classList.remove("cross"));
+        if (!pkg) {
+          crossPkg.textContent = "Hover or press j / k to inspect a package across all architectures";
+          crossState.textContent = "";
+          crossGrid.innerHTML = "";
+          return;
+        }
+        crossPkg.textContent = pkg;
+        crossState.textContent = pinned ? "[PINNED · Esc to clear]" : "[HOVER · click to pin]";
+
+        const byArch = new Map();
+        document.querySelectorAll(`.sl[data-pkg="${CSS.escape(pkg)}"]`).forEach((el) => {
+          el.classList.add("cross");
+          const arch = el.closest(".arch-pane").dataset.arch;
+          const ch = el.closest(".slashes").dataset.channel;
+          if (!byArch.has(arch)) byArch.set(arch, []);
+          byArch.get(arch).push({
+            ch,
+            kind: el.dataset.kind,
+            status: el.dataset.status,
+            href: el.tagName === "A" ? el.href : ""
+          });
+        });
+
+        let html = "";
+        byArch.forEach((items, arch) => {
+          html += `<div class="mini-card"><div class="mini-arch">${arch}</div>`;
+          items.forEach((it) => {
+            const cls = colorClass(it.kind);
+            const label = it.href ? `<a href="${it.href}" target="_blank" rel="noopener">${it.status}</a>` : it.status;
+            html += `<div class="mini-row"><span>${it.ch}</span><span class="${cls}">${label}</span></div>`;
+          });
+          html += `</div>`;
+        });
+        crossGrid.innerHTML = html;
+      }
+
+      document.querySelectorAll(".arch-pane").forEach((pane) => {
+        const rowsWrap = pane.querySelector(".rows-wrap");
+        const origCols = Number(rowsWrap.dataset.origCols) || 0;
+        const enabledKinds = new Set(["ok", "fail", "eval", "dep"]);
+
+        function updatePane() {
+          const allEnabled = enabledKinds.size === 4;
+          const visiblePkgs = new Set();
+          pane.querySelectorAll(".sl").forEach((el) => {
+            if (allEnabled || enabledKinds.has(el.dataset.kind)) {
+              visiblePkgs.add(el.dataset.pkg);
+            }
+          });
+          pane.querySelectorAll(".sl").forEach((el) => {
+            const keepCol = visiblePkgs.has(el.dataset.pkg);
+            el.classList.toggle("col-hidden", !keepCol);
+            el.classList.toggle("kind-muted", keepCol && !allEnabled && !enabledKinds.has(el.dataset.kind));
+          });
+          rowsWrap.style.setProperty("--cols", String(Math.max(1, allEnabled ? origCols : visiblePkgs.size)));
+        }
+
+        pane.querySelectorAll("[data-toggle-kind]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const kind = btn.dataset.toggleKind;
+            const on = enabledKinds.has(kind);
+            if (on) {
+              enabledKinds.delete(kind);
+            } else {
+              enabledKinds.add(kind);
+            }
+            btn.classList.toggle("off", on);
+            btn.setAttribute("aria-pressed", String(!on));
+            updatePane();
+          });
+        });
+      });
+
+      document.querySelector(".grid-stack").addEventListener("mouseover", (ev) => {
+        if (pinnedPkg) return;
+        const sl = ev.target.closest(".sl");
+        if (sl) inspectPkg(sl.dataset.pkg, false);
+      });
+
+      document.querySelector(".grid-stack").addEventListener("click", (ev) => {
+        const sl = ev.target.closest(".sl");
+        if (!sl) return;
+        pinnedPkg = sl.dataset.pkg;
+        inspectPkg(pinnedPkg, true);
+      });
+
+      function applyFilters() {
+        const q = qInput.value.trim().toLowerCase();
+        document.querySelectorAll(".sl").forEach((el) => {
+          const match = !q || el.dataset.pkg.toLowerCase().includes(q);
+          el.classList.toggle("dim", !match);
+        });
+        document.querySelectorAll("#issTbl tbody tr").forEach((tr) => {
+          const pkgOk = !q || tr.dataset.pkg.toLowerCase().includes(q);
+          const kindOk = activeKind === "all" || tr.dataset.kind === activeKind;
+          tr.style.display = pkgOk && kindOk ? "" : "none";
+        });
+      }
+
+      qInput.addEventListener("input", applyFilters);
+
+      filterBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          filterBtns.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          activeKind = btn.dataset.statusFilter;
+          applyFilters();
+        });
+      });
+
+      sortToggle.addEventListener("click", () => {
+        const mode = sortToggle.dataset.mode === "issues" ? "alpha" : "issues";
+        sortToggle.dataset.mode = mode;
+        sortToggle.textContent = mode === "issues" ? "sort:issues" : "sort:alpha";
+        sortToggle.classList.toggle("active", mode === "issues");
+        document.querySelectorAll(".slashes").forEach((row) => {
+          const nodes = Array.from(row.children);
+          nodes.sort((a, b) => Number(a.dataset[mode === "issues" ? "issue" : "alpha"]) - Number(b.dataset[mode === "issues" ? "issue" : "alpha"]));
+          row.append(...nodes);
+        });
+      });
+
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "/" && document.activeElement !== qInput) {
+          ev.preventDefault();
+          qInput.focus();
+          return;
+        }
+        if (ev.key === "Escape") {
+          pinnedPkg = "";
+          issueCursor = -1;
+          if (document.activeElement === qInput) qInput.blur();
+          inspectPkg("", false);
+          return;
+        }
+        if (document.activeElement === qInput || issuePkgs.length === 0) return;
+        if (ev.key === "j" || ev.key === "ArrowRight") {
+          issueCursor = (issueCursor + 1) % issuePkgs.length;
+          pinnedPkg = issuePkgs[issueCursor];
+          inspectPkg(pinnedPkg, true);
+        } else if (ev.key === "k" || ev.key === "ArrowLeft") {
+          issueCursor = (issueCursor - 1 + issuePkgs.length) % issuePkgs.length;
+          pinnedPkg = issuePkgs[issueCursor];
+          inspectPkg(pinnedPkg, true);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

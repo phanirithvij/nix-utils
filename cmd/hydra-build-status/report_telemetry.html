@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>{{.Title}}</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080b10;
+      --panel: #0e131d;
+      --panel-2: #141b29;
+      --border: #1e283a;
+      --text: #e7edf5;
+      --muted: #8492a6;
+      --ok: #1f884d;
+      --ok-bright: #34d075;
+      --fail: #ff5c5c;
+      --eval: #f2be42;
+      --dep: #6a7482;
+      --empty: #161e2b;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+      padding-bottom: 110px;
+    }
+
+    .container {
+      max-width: 1420px;
+      margin: 0 auto;
+      padding: 26px 24px 36px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .sub {
+      margin: 4px 0 0;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pill-btn, .search-box {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 12px;
+      outline: none;
+    }
+    .search-box {
+      width: 210px;
+      font-family: var(--mono);
+    }
+    .pill-btn {
+      cursor: pointer;
+      user-select: none;
+      font-family: var(--sans);
+    }
+    .pill-btn:hover, .search-box:focus {
+      border-color: #3a4c6b;
+    }
+    .pill-btn.active {
+      background: #182235;
+      border-color: #4f6a96;
+      color: #ffffff;
+    }
+
+    .status-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .metric {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .metric-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .metric-num {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+    }
+    .metric-dot {
+      width: 8px;
+      height: 26px;
+      border-radius: 99px;
+    }
+    .c-ok { color: var(--ok-bright); }
+    .c-fail { color: var(--fail); }
+    .c-eval { color: var(--eval); }
+    .c-dep { color: #aeb8c4; }
+    .bg-ok { background: var(--ok); }
+    .bg-fail { background: var(--fail); box-shadow: 0 0 10px rgba(255,92,92,0.45); }
+    .bg-eval { background: var(--eval); box-shadow: 0 0 10px rgba(242,190,66,0.4); }
+    .bg-dep { background: var(--dep); }
+
+    .arch-block {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px 18px;
+      margin-bottom: 16px;
+    }
+
+    .arch-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .arch-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .arch-badge {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 7px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
+
+    .health-meter {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .meter-track {
+      width: 96px;
+      height: 6px;
+      background: var(--empty);
+      border-radius: 99px;
+      overflow: hidden;
+      display: flex;
+    }
+    .meter-seg { height: 100%; }
+
+    .arch-summary {
+      font-family: var(--mono);
+      font-size: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      color: var(--muted);
+    }
+    .count-toggle {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      cursor: pointer;
+      user-select: none;
+      transition: opacity 100ms ease, border-color 100ms ease, background 100ms ease;
+    }
+    .count-toggle:hover { border-color: #3a4c6b; }
+    .count-toggle.off {
+      opacity: 0.36;
+      text-decoration: line-through;
+      background: transparent;
+    }
+
+    .rails {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow-x: auto;
+    }
+
+    .rail-row {
+      display: grid;
+      grid-template-columns: 120px 1fr;
+      align-items: center;
+      gap: 12px;
+      min-width: 580px;
+    }
+
+    .rail-name {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .rail-slots {
+      display: flex;
+      align-items: center;
+      gap: 1.5px;
+      background: #0a0e16;
+      border: 1px solid #182030;
+      border-radius: 8px;
+      padding: 5px 6px;
+    }
+
+    .needle {
+      flex: 1 1 0;
+      min-width: 2px;
+      max-width: 26px;
+      height: 20px;
+      border-radius: 999px;
+      display: block;
+      text-decoration: none;
+      transition: transform 90ms ease, filter 90ms ease, opacity 100ms ease;
+    }
+    .needle.ok { background: var(--ok); opacity: 0.7; }
+    .needle.fail { background: var(--fail); box-shadow: 0 0 8px rgba(255,92,92,0.55); }
+    .needle.eval { background: var(--eval); box-shadow: 0 0 8px rgba(242,190,66,0.45); }
+    .needle.dep { background: var(--dep); }
+    .needle.none { background: var(--empty); opacity: 0.55; pointer-events: none; }
+
+    .needle.hidden-col { display: none !important; }
+    .needle.dim { opacity: 0.12 !important; box-shadow: none !important; }
+    .needle.kind-muted { opacity: 0.08 !important; box-shadow: none !important; pointer-events: none; }
+    .needle.focus {
+      transform: scaleY(1.28) scaleX(1.35);
+      filter: brightness(1.3);
+      opacity: 1 !important;
+      outline: 1px solid rgba(255,255,255,0.75);
+      z-index: 3;
+    }
+
+    .issues-panel {
+      margin-top: 22px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+
+    .issues-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .issues-head h2 { margin: 0; font-size: 15px; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--panel-2); }
+    .mono { font-family: var(--mono); font-size: 12px; }
+    .chip {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .chip.fail { background: rgba(255,92,92,0.14); color: var(--fail); border: 1px solid rgba(255,92,92,0.35); }
+    .chip.eval { background: rgba(242,190,66,0.14); color: var(--eval); border: 1px solid rgba(242,190,66,0.35); }
+    .chip.dep { background: rgba(106,116,130,0.18); color: #b5bec9; border: 1px solid rgba(106,116,130,0.35); }
+    a.ext { color: #79c0ff; text-decoration: none; font-family: var(--mono); font-size: 12px; }
+    a.ext:hover { text-decoration: underline; }
+
+    .dock {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      width: min(980px, calc(100vw - 24px));
+      background: rgba(14, 19, 29, 0.92);
+      backdrop-filter: blur(12px);
+      border: 1px solid #2b3a54;
+      border-radius: 12px;
+      padding: 11px 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      z-index: 20;
+    }
+    .dock-pkg {
+      font-family: var(--mono);
+      font-weight: 600;
+      font-size: 13px;
+      color: #ffffff;
+    }
+    .dock-hint {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .dock-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .dock-chip {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
+    .dock-chip.ok { border-color: rgba(52,208,117,0.35); color: var(--ok-bright); }
+    .dock-chip.fail { border-color: rgba(255,92,92,0.5); color: var(--fail); }
+    .dock-chip.eval { border-color: rgba(242,190,66,0.5); color: var(--eval); }
+    .dock-chip.dep { border-color: rgba(106,116,130,0.5); color: #b5bec9; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>{{.Title}}</h1>
+        <p class="sub">Telemetry Rails UI · {{.GeneratedAt}} · {{len .Archs}} architectures · {{len .Channels}} channels</p>
+      </div>
+      <div class="controls">
+        <input id="searchPkg" class="search-box" type="search" placeholder="Filter package…" autocomplete="off" />
+        <button id="zoomIssuesBtn" class="pill-btn" type="button">Issues-only zoom: Off</button>
+        <button id="orderBtn" class="pill-btn active" type="button" data-mode="issues">Order: Issues first</button>
+      </div>
+    </header>
+
+    <section class="status-strip">
+      <div class="metric"><div><div class="metric-label">Succeeded</div><div class="metric-num c-ok">{{.Totals.Succeeded}}</div></div><div class="metric-dot bg-ok"></div></div>
+      <div class="metric"><div><div class="metric-label">Direct Failures</div><div class="metric-num c-fail">{{.Totals.Failed}}</div></div><div class="metric-dot bg-fail"></div></div>
+      <div class="metric"><div><div class="metric-label">Eval Failures</div><div class="metric-num c-eval">{{.Totals.EvalFailed}}</div></div><div class="metric-dot bg-eval"></div></div>
+      <div class="metric"><div><div class="metric-label">Dependency Failures</div><div class="metric-num c-dep">{{.Totals.DepFailed}}</div></div><div class="metric-dot bg-dep"></div></div>
+    </section>
+
+    <main>
+      {{range $arch := .Archs}}
+      <section class="arch-block" data-arch="{{$arch.Name}}">
+        <div class="arch-bar">
+          <div class="arch-left">
+            <span class="arch-badge">{{$arch.Name}}</span>
+            <div class="health-meter" data-meter-ok="{{$arch.Counts.Succeeded}}" data-meter-fail="{{$arch.Counts.Failed}}" data-meter-eval="{{$arch.Counts.EvalFailed}}" data-meter-dep="{{$arch.Counts.DepFailed}}">
+              <div class="meter-track"></div>
+              <span class="meter-pct"></span>
+            </div>
+          </div>
+          <div class="arch-summary">
+            <button class="count-toggle c-ok" type="button" data-toggle-kind="ok" aria-pressed="true" title="Toggle Succeeded">ok={{$arch.Counts.Succeeded}}</button>
+            <button class="count-toggle c-fail" type="button" data-toggle-kind="fail" aria-pressed="true" title="Toggle Failed">fail={{$arch.Counts.Failed}}</button>
+            <button class="count-toggle c-eval" type="button" data-toggle-kind="eval" aria-pressed="true" title="Toggle Eval failed">eval={{$arch.Counts.EvalFailed}}</button>
+            <button class="count-toggle c-dep" type="button" data-toggle-kind="dep" aria-pressed="true" title="Toggle Dependency failed">dep={{$arch.Counts.DepFailed}}</button>
+          </div>
+        </div>
+
+        <div class="rails">
+          {{range $row := $arch.Rows}}
+          <div class="rail-row">
+            <span class="rail-name">{{$row.Channel}}</span>
+            <div class="rail-slots" data-channel="{{$row.Channel}}">
+              {{range $cell := $row.Cells}}
+              {{if eq $cell.Kind "none"}}
+              <span class="needle none" data-pkg="{{$cell.Package}}" data-alpha="{{$cell.AlphaIdx}}" data-issue="{{$cell.IssueIdx}}" data-kind="{{$cell.Kind}}" data-status="{{$cell.Status}}" title="{{$cell.Package}} · {{$row.Channel}}: {{$cell.Status}}"></span>
+              {{else}}
+              <a class="needle {{$cell.Kind}}" href="{{$cell.URL}}" target="_blank" rel="noopener" data-pkg="{{$cell.Package}}" data-alpha="{{$cell.AlphaIdx}}" data-issue="{{$cell.IssueIdx}}" data-kind="{{$cell.Kind}}" data-status="{{$cell.Status}}" title="{{$cell.Package}} · {{$row.Channel}}: {{$cell.Status}}"></a>
+              {{end}}
+              {{end}}
+            </div>
+          </div>
+          {{end}}
+        </div>
+      </section>
+      {{end}}
+    </main>
+
+    <section class="issues-panel">
+      <div class="issues-head">
+        <h2>Failing &amp; Eval Issues ({{len .Issues}})</h2>
+        <div class="controls">
+          <button class="pill-btn active" type="button" data-status-filter="all">All</button>
+          <button class="pill-btn" type="button" data-status-filter="fail">Failed</button>
+          <button class="pill-btn" type="button" data-status-filter="eval">Eval failed</button>
+          <button class="pill-btn" type="button" data-status-filter="dep">Dependency failed</button>
+        </div>
+      </div>
+
+      {{if .Issues}}
+      <table id="issuesTbl">
+        <thead><tr><th>Package</th><th>Channel</th><th>Arch</th><th>Status</th><th>Hydra Job</th></tr></thead>
+        <tbody>
+          {{range .Issues}}
+          <tr data-pkg="{{.Package}}" data-kind="{{.Kind}}">
+            <td class="mono">{{.Package}}</td>
+            <td class="mono">{{.Channel}}</td>
+            <td class="mono">{{.Platform}}</td>
+            <td><span class="chip {{.Kind}}">{{.Status}}</span></td>
+            <td><a class="ext" href="{{.URL}}" target="_blank" rel="noopener">{{.ShortURL}}</a></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+      {{end}}
+    </section>
+  </div>
+
+  <div class="dock" id="dock">
+    <span class="dock-hint">Hover any capsule needle to inspect cross-channel status</span>
+  </div>
+
+  <script>
+    (() => {
+      // Populate health bars per arch
+      document.querySelectorAll(".health-meter").forEach((m) => {
+        const ok = Number(m.dataset.meterOk) || 0;
+        const fail = Number(m.dataset.meterFail) || 0;
+        const ev = Number(m.dataset.meterEval) || 0;
+        const dep = Number(m.dataset.meterDep) || 0;
+        const total = ok + fail + ev + dep || 1;
+        const pct = ((ok / total) * 100).toFixed(1);
+        const track = m.querySelector(".meter-track");
+        track.innerHTML =
+          `<div class="meter-seg bg-ok" style="width:${(ok/total)*100}%"></div>` +
+          `<div class="meter-seg bg-fail" style="width:${(fail/total)*100}%"></div>` +
+          `<div class="meter-seg bg-eval" style="width:${(ev/total)*100}%"></div>` +
+          `<div class="meter-seg bg-dep" style="width:${(dep/total)*100}%"></div>`;
+        m.querySelector(".meter-pct").textContent = `${pct}% passing`;
+      });
+
+      const search = document.getElementById("searchPkg");
+      const zoomBtn = document.getElementById("zoomIssuesBtn");
+      const orderBtn = document.getElementById("orderBtn");
+      const dock = document.getElementById("dock");
+      const statusBtns = document.querySelectorAll("[data-status-filter]");
+
+      let issuesZoom = false;
+      let activeKind = "all";
+
+      // Track enabled status kinds per architecture card
+      const enabledKindsByArch = new Map();
+      document.querySelectorAll(".arch-block").forEach((block) => {
+        enabledKindsByArch.set(block.dataset.arch, new Set(["ok", "fail", "eval", "dep"]));
+        block.querySelectorAll("[data-toggle-kind]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const set = enabledKindsByArch.get(block.dataset.arch);
+            const kind = btn.dataset.toggleKind;
+            const on = set.has(kind);
+            if (on) {
+              set.delete(kind);
+            } else {
+              set.add(kind);
+            }
+            btn.classList.toggle("off", on);
+            btn.setAttribute("aria-pressed", String(!on));
+            issuesZoom = Array.from(enabledKindsByArch.values()).every((s) => !s.has("ok"));
+            zoomBtn.textContent = issuesZoom ? "Issues-only zoom: On" : "Issues-only zoom: Off";
+            zoomBtn.classList.toggle("active", issuesZoom);
+            apply();
+          });
+        });
+      });
+
+      document.querySelectorAll(".arch-block").forEach((block) => {
+        const arch = block.dataset.arch;
+        block.addEventListener("mouseover", (ev) => {
+          const needle = ev.target.closest(".needle");
+          if (!needle) return;
+          const pkg = needle.dataset.pkg;
+          document.querySelectorAll(".needle.focus").forEach((n) => n.classList.remove("focus"));
+          const chips = [];
+          block.querySelectorAll(`.needle[data-pkg="${CSS.escape(pkg)}"]`).forEach((el) => {
+            el.classList.add("focus");
+            const ch = el.closest(".rail-slots").dataset.channel;
+            chips.push(`<span class="dock-chip ${el.dataset.kind}">${ch}: ${el.dataset.status}</span>`);
+          });
+          dock.innerHTML = `<span class="dock-pkg">${arch} · ${pkg}</span><div class="dock-chips">${chips.join("")}</div>`;
+        });
+      });
+
+      function apply() {
+        const q = search.value.trim().toLowerCase();
+        document.querySelectorAll(".arch-block").forEach((block) => {
+          const enabled = enabledKindsByArch.get(block.dataset.arch);
+          const allEnabled = enabled.size === 4;
+          const visiblePkgs = new Set();
+          block.querySelectorAll(".needle").forEach((el) => {
+            if (allEnabled || enabled.has(el.dataset.kind)) {
+              visiblePkgs.add(el.dataset.pkg);
+            }
+          });
+          block.querySelectorAll(".needle").forEach((el) => {
+            const pkg = el.dataset.pkg;
+            const keepCol = visiblePkgs.has(pkg);
+            el.classList.toggle("hidden-col", !keepCol);
+            el.classList.toggle("kind-muted", keepCol && !allEnabled && !enabled.has(el.dataset.kind));
+            const match = !q || pkg.toLowerCase().includes(q);
+            el.classList.toggle("dim", !match);
+          });
+        });
+        document.querySelectorAll("#issuesTbl tbody tr").forEach((tr) => {
+          const pkgOk = !q || tr.dataset.pkg.toLowerCase().includes(q);
+          const kindOk = activeKind === "all" || tr.dataset.kind === activeKind;
+          tr.style.display = pkgOk && kindOk ? "" : "none";
+        });
+      }
+
+      search.addEventListener("input", apply);
+
+      zoomBtn.addEventListener("click", () => {
+        issuesZoom = !issuesZoom;
+        zoomBtn.textContent = issuesZoom ? "Issues-only zoom: On" : "Issues-only zoom: Off";
+        zoomBtn.classList.toggle("active", issuesZoom);
+        document.querySelectorAll(".arch-block").forEach((block) => {
+          const set = enabledKindsByArch.get(block.dataset.arch);
+          if (issuesZoom) {
+            set.delete("ok");
+          } else {
+            set.add("ok");
+          }
+          const okBtn = block.querySelector('[data-toggle-kind="ok"]');
+          if (okBtn) {
+            okBtn.classList.toggle("off", issuesZoom);
+            okBtn.setAttribute("aria-pressed", String(!issuesZoom));
+          }
+        });
+        apply();
+      });
+
+      orderBtn.addEventListener("click", () => {
+        const mode = orderBtn.dataset.mode === "issues" ? "alpha" : "issues";
+        orderBtn.dataset.mode = mode;
+        orderBtn.textContent = mode === "issues" ? "Order: Issues first" : "Order: Alphabetical";
+        orderBtn.classList.toggle("active", mode === "issues");
+        document.querySelectorAll(".rail-slots").forEach((slot) => {
+          const items = Array.from(slot.children);
+          items.sort((a, b) => Number(a.dataset[mode === "issues" ? "issue" : "alpha"]) - Number(b.dataset[mode === "issues" ? "issue" : "alpha"]));
+          slot.append(...items);
+        });
+      });
+
+      statusBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          statusBtns.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          activeKind = btn.dataset.statusFilter;
+          apply();
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
