@@ -33,6 +33,7 @@ var (
 type HydraClient struct {
 	client               *http.Client
 	hydraURL             string
+	userAgent            string
 	minInterval          time.Duration
 	lastRequest          time.Time
 	consecutiveFailures  int
@@ -41,7 +42,7 @@ type HydraClient struct {
 	mu                   sync.Mutex
 }
 
-func newHydraClient(hydraURL string, minInterval time.Duration) *HydraClient {
+func newHydraClient(hydraURL, userAgent string, minInterval time.Duration) *HydraClient {
 	transport := &http.Transport{
 		MaxIdleConns:        4,
 		MaxIdleConnsPerHost: 2,
@@ -54,6 +55,7 @@ func newHydraClient(hydraURL string, minInterval time.Duration) *HydraClient {
 			Timeout:   20 * time.Second,
 		},
 		hydraURL:    strings.TrimRight(hydraURL, "/"),
+		userAgent:   userAgent,
 		minInterval: minInterval,
 	}
 }
@@ -90,7 +92,7 @@ func (h *HydraClient) QueryBuildStatus(ctx context.Context, project, jobset, job
 		if err != nil {
 			return "Request error", jobURL
 		}
-		req.Header.Set("User-Agent", defaultUserAgent)
+		req.Header.Set("User-Agent", h.userAgent)
 
 		resp, err := h.client.Do(req)
 		if err != nil {

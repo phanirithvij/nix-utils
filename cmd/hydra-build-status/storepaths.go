@@ -27,13 +27,14 @@ type CacheLookup struct {
 	client      *http.Client
 	channelsURL string
 	cacheURL    string
+	userAgent   string
 	workers     int
 
 	mu         sync.Mutex
 	storeCache map[string]map[string]struct{} // channelName -> set of /nix/store/... paths
 }
 
-func newCacheLookup(channelsURL, cacheURL string, workers int) *CacheLookup {
+func newCacheLookup(channelsURL, cacheURL, userAgent string, workers int) *CacheLookup {
 	transport := &http.Transport{
 		MaxIdleConns:        workers * 2,
 		MaxIdleConnsPerHost: workers,
@@ -44,10 +45,11 @@ func newCacheLookup(channelsURL, cacheURL string, workers int) *CacheLookup {
 	return &CacheLookup{
 		client: &http.Client{
 			Transport: transport,
-			Timeout:   60 * time.Second,
+			Timeout:   5 * time.Minute,
 		},
 		channelsURL: strings.TrimRight(channelsURL, "/"),
 		cacheURL:    strings.TrimRight(cacheURL, "/"),
+		userAgent:   userAgent,
 		workers:     workers,
 		storeCache:  make(map[string]map[string]struct{}),
 	}
@@ -72,7 +74,7 @@ func (c *CacheLookup) loadStorePaths(ctx context.Context, channel string) (map[s
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", defaultUserAgent)
+	req.Header.Set("User-Agent", c.userAgent)
 
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -195,7 +197,7 @@ func (c *CacheLookup) headExists(ctx context.Context, url string) bool {
 	if err != nil {
 		return false
 	}
-	req.Header.Set("User-Agent", defaultUserAgent)
+	req.Header.Set("User-Agent", c.userAgent)
 
 	resp, err := c.client.Do(req)
 	if err != nil {

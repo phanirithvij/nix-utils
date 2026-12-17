@@ -160,14 +160,14 @@ type hydraJobsetMeta struct {
 
 // isJobsetActive checks Hydra's jobset metadata so EOL branches (like nixos-26.05
 // after retirement) are skipped automatically once Hydra disables or hides them.
-func isJobsetActive(ctx context.Context, client *http.Client, hydraURL, project, jobset string) (bool, string) {
+func isJobsetActive(ctx context.Context, client *http.Client, hydraURL, project, jobset, userAgent string) (bool, string) {
 	url := fmt.Sprintf("%s/jobset/%s/%s", strings.TrimRight(hydraURL, "/"), project, jobset)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return true, "" // Don't skip silently on local URL errors
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", defaultUserAgent)
+	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := client.Do(req)
 	if err != nil {

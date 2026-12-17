@@ -11,9 +11,10 @@ import (
 
 // PackageItem represents one Nix package entry to verify.
 type PackageItem struct {
-	Name   string `json:"name"`
-	Path   string `json:"path,omitempty"`
-	System string `json:"system,omitempty"`
+	Name       string `json:"name"`
+	Path       string `json:"path,omitempty"`
+	System     string `json:"system,omitempty"`
+	EvalFailed bool   `json:"evalFailed,omitempty"`
 }
 
 const teamEvalNix = `{
@@ -36,6 +37,19 @@ let
       config = {
         allowBroken = true;
         allowUnfree = false;
+        allowAliases = false;
+      };
+    };
+
+  mkPermPkgs =
+    system:
+    import nixpkgsSrc {
+      inherit system;
+      config = {
+        allowBroken = true;
+        allowUnfree = true;
+        allowUnsupportedSystem = true;
+        allowInsecurePredicate = _: true;
         allowAliases = false;
       };
     };
@@ -94,6 +108,8 @@ let
     sys:
     let
       pkgs = if sys == builtins.head systems then basePkgs else mkPkgs sys;
+      # Evaluated lazily only if policy eval fails on a transitive dependency.
+      permPkgs = mkPermPkgs sys;
     in
     lib.concatMap (
       name:
@@ -107,11 +123,23 @@ let
         broken = if avail then ((builtins.tryEval (pkg.meta.broken or false)).value or false) else true;
         unfree = if avail && !broken then ((builtins.tryEval (pkg.meta.unfree or false)).value or false) else false;
         brokenOk = showBroken || !broken;
+        canEval = avail && brokenOk && !unfree;
         out =
-          if avail && brokenOk && !unfree then
+          if canEval then
             builtins.tryEval pkg.outPath
           else
             { success = false; };
+        permOut =
+          if canEval && !out.success then
+            let
+              permRes = builtins.tryEval (lib.attrByPath parts null permPkgs);
+            in
+            if permRes.success && permRes.value != null then
+              builtins.tryEval permRes.value.outPath
+            else
+              { success = false; }
+          else
+            { success = true; };
       in
       if out.success then
         [
@@ -119,6 +147,15 @@ let
             inherit name;
             path = builtins.unsafeDiscardStringContext out.value;
             system = sys;
+          }
+        ]
+      else if canEval && !permOut.success then
+        [
+          {
+            inherit name;
+            path = "";
+            system = sys;
+            evalFailed = true;
           }
         ]
       else

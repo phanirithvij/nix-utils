@@ -6,13 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-const defaultUserAgent = "hydra-build-status/0.3.0 (+https://github.com/imincik/nix-utils; NGI build tracker)"
+const defaultUserAgent = "hydra-build-status.py; Nix Geospatial team; Ivan Mincik (@imincik)"
 
 type stringListFlag []string
 
@@ -29,9 +30,11 @@ type Config struct {
 	Platforms     []string
 	FailedOnly    bool
 	ShowBroken    bool
+	AllowFailures bool
 	Project       string
 	Jobset        string
 	JobPrefix     string
+	UserAgent     string
 	ChannelsURL   string
 	CacheURL      string
 	HydraURL      string
@@ -41,6 +44,9 @@ type Config struct {
 	EvalWorkers   int
 	HydraInterval time.Duration
 	Format        string
+	HTMLOut       string
+	JSONOut       string
+	Title         string
 	Verbose       bool
 	SourceMap     map[string]string
 }
@@ -54,6 +60,50 @@ type CheckEntry struct {
 	OK       bool   `json:"ok"`
 }
 
+func splitCSV(raw string, dropX86Darwin bool) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if dropX86Darwin && part == "x86_64-darwin" {
+			continue // x86_64-darwin is ignored everywhere.
+		}
+		if !slices.Contains(out, part) {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func parseSourceOverrides(entries []string) map[string]string {
+	m := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		parts := strings.SplitN(entry, "=", 2)
+		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+			m[parts[0]] = parts[1]
+		}
+	}
+	return m
+}
+
+func writeJSONFile(outPath string, entries []CheckEntry) error {
+	if dir := filepath.Dir(outPath); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	f, err := os.Create(outPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	return enc.Encode(entries)
+}
+
 func parseFlags() Config {
 	var (
 		teamFlag          string
@@ -65,9 +115,11 @@ func parseFlags() Config {
 		failedOnly        bool
 		failedOnlyShort   bool
 		showBroken        bool
+		allowFailures     bool
 		projectFlag       string
 		jobsetFlag        string
 		jobPrefixFlag     string
+		userAgentFlag     string
 		channelsURLFlag   string
 		cacheURLFlag      string
 		hydraURLFlag      string
@@ -77,6 +129,9 @@ func parseFlags() Config {
 		evalWorkersFlag   int
 		hydraIntervalFlag time.Duration
 		formatFlag        string
+		htmlOutFlag       string
+		jsonOutFlag       string
+		titleFlag         string
 		verboseFlag       bool
 		verboseShort      bool
 		sources           stringListFlag
@@ -93,11 +148,13 @@ func parseFlags() Config {
 	flag.BoolVar(&failedOnly, "failed-only", false, "Only print failing packages")
 	flag.BoolVar(&failedOnlyShort, "x", false, "Only print failing packages (shorthand)")
 	flag.BoolVar(&showBroken, "show-broken", false, "Include meta.broken packages during --team evaluation")
+	flag.BoolVar(&allowFailures, "allow-failures", false, "Exit 0 even if some packages failed (useful in Pages workflows)")
 
 	flag.StringVar(&projectFlag, "project", "nixpkgs", "Hydra project when using --file directly without --channels routing")
 	flag.StringVar(&jobsetFlag, "jobset", "unstable", "Hydra jobset when using --file directly")
 	flag.StringVar(&jobPrefixFlag, "job-prefix", "", "Hydra job prefix when using --file directly (e.g. 'nixpkgs.')")
 
+	flag.StringVar(&userAgentFlag, "user-agent", defaultUserAgent, "HTTP User-Agent string")
 	flag.StringVar(&channelsURLFlag, "channels-url", defaultChannelsURL, "Base URL for NixOS channels store-paths.xz")
 	flag.StringVar(&cacheURLFlag, "cache-url", defaultCacheURL, "Nix binary cache URL")
 	flag.StringVar(&hydraURLFlag, "hydra-url", defaultHydraURL, "Hydra base URL")
@@ -106,7 +163,10 @@ func parseFlags() Config {
 	flag.IntVar(&workersFlag, "workers", 16, "Concurrency for narinfo HEAD checks")
 	flag.IntVar(&evalWorkersFlag, "eval-workers", 2, "Concurrency for nix eval across channels")
 	flag.DurationVar(&hydraIntervalFlag, "hydra-interval", time.Second, "Minimum interval between Hydra requests")
-	flag.StringVar(&formatFlag, "format", "markdown", "Output format: markdown or json")
+	flag.StringVar(&formatFlag, "format", "markdown", "Output format: markdown, json, or html")
+	flag.StringVar(&htmlOutFlag, "html-out", "", "Optional path to also write rendered HTML dashboard")
+	flag.StringVar(&jsonOutFlag, "json-out", "", "Optional path to also write raw JSON entries")
+	flag.StringVar(&titleFlag, "title", "NGI · Nixpkgs Hydra Build Matrix", "Dashboard title for HTML output")
 	flag.BoolVar(&verboseFlag, "verbose", false, "Print progress details to stderr")
 	flag.BoolVar(&verboseShort, "v", false, "Print progress details to stderr (shorthand)")
 	flag.Var(&sources, "source", "Override nixpkgs source for a channel or eval key, e.g. --source master=/path/to/nixpkgs")
@@ -118,7 +178,7 @@ func parseFlags() Config {
 		filePath = fileShort
 	}
 	if teamFlag == "" && filePath == "" {
-		fmt.Fprintln(os.Stderr, "Error: specify either --team <name> or --file <path>.")
+		fmt.Fprintln(os.Stderr, "Error: specify either --team <name> or --file <path> (or use `report` subcommand).")
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -127,43 +187,19 @@ func parseFlags() Config {
 	if platformsShort != "" {
 		platInput = platformsShort
 	}
-	var platforms []string
-	for _, p := range strings.Split(platInput, ",") {
-		p = strings.TrimSpace(p)
-		if p == "" || p == "x86_64-darwin" {
-			continue // x86_64-darwin is explicitly ignored everywhere.
-		}
-		if !slices.Contains(platforms, p) {
-			platforms = append(platforms, p)
-		}
-	}
-
-	var channels []string
-	for _, ch := range strings.Split(channelsFlag, ",") {
-		ch = strings.TrimSpace(ch)
-		if ch != "" {
-			channels = append(channels, ch)
-		}
-	}
-
-	sourceMap := make(map[string]string)
-	for _, entry := range sources {
-		parts := strings.SplitN(entry, "=", 2)
-		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
-			sourceMap[parts[0]] = parts[1]
-		}
-	}
 
 	return Config{
 		Team:          teamFlag,
 		File:          filePath,
-		Channels:      channels,
-		Platforms:     platforms,
+		Channels:      splitCSV(channelsFlag, false),
+		Platforms:     splitCSV(platInput, true),
 		FailedOnly:    failedOnly || failedOnlyShort,
 		ShowBroken:    showBroken,
+		AllowFailures: allowFailures,
 		Project:       projectFlag,
 		Jobset:        jobsetFlag,
 		JobPrefix:     jobPrefixFlag,
+		UserAgent:     userAgentFlag,
 		ChannelsURL:   strings.TrimRight(channelsURLFlag, "/"),
 		CacheURL:      strings.TrimRight(cacheURLFlag, "/"),
 		HydraURL:      strings.TrimRight(hydraURLFlag, "/"),
@@ -173,17 +209,24 @@ func parseFlags() Config {
 		EvalWorkers:   max(1, evalWorkersFlag),
 		HydraInterval: hydraIntervalFlag,
 		Format:        strings.ToLower(formatFlag),
+		HTMLOut:       htmlOutFlag,
+		JSONOut:       jsonOutFlag,
+		Title:         titleFlag,
 		Verbose:       verboseFlag || verboseShort,
-		SourceMap:     sourceMap,
+		SourceMap:     parseSourceOverrides(sources),
 	}
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "report" {
+		os.Exit(runReportSubcommand(os.Args[2:]))
+	}
+
 	cfg := parseFlags()
 	ctx := context.Background()
 
-	cache := newCacheLookup(cfg.ChannelsURL, cfg.CacheURL, cfg.Workers)
-	hydra := newHydraClient(cfg.HydraURL, cfg.HydraInterval)
+	cache := newCacheLookup(cfg.ChannelsURL, cfg.CacheURL, cfg.UserAgent, cfg.Workers)
+	hydra := newHydraClient(cfg.HydraURL, cfg.UserAgent, cfg.HydraInterval)
 
 	var entries []CheckEntry
 	var err error
@@ -198,22 +241,42 @@ func main() {
 		os.Exit(2)
 	}
 
-	hasFailure := false
-	for _, e := range entries {
-		if !e.OK {
-			hasFailure = true
-			break
+	if cfg.JSONOut != "" {
+		if err := writeJSONFile(cfg.JSONOut, entries); err != nil {
+			fmt.Fprintf(os.Stderr, "Error writing JSON: %v\n", err)
+			os.Exit(2)
+		}
+	}
+	if cfg.HTMLOut != "" {
+		if err := renderHTMLReport(cfg.HTMLOut, cfg.Title, entries); err != nil {
+			fmt.Fprintf(os.Stderr, "Error writing HTML: %v\n", err)
+			os.Exit(2)
 		}
 	}
 
-	if cfg.Format == "json" {
+	switch cfg.Format {
+	case "json":
 		printJSON(entries, cfg.FailedOnly)
-	} else {
+	case "html":
+		outPath := cfg.HTMLOut
+		if outPath == "" {
+			outPath = "dist/index.html"
+			if err := renderHTMLReport(outPath, cfg.Title, entries); err != nil {
+				fmt.Fprintf(os.Stderr, "Error writing HTML: %v\n", err)
+				os.Exit(2)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "Wrote HTML report to %s\n", outPath)
+	default:
 		printMarkdown(entries, cfg.FailedOnly)
 	}
 
-	if hasFailure {
-		os.Exit(1)
+	if !cfg.AllowFailures {
+		for _, e := range entries {
+			if !e.OK {
+				os.Exit(1)
+			}
+		}
 	}
 }
 
@@ -264,7 +327,7 @@ func runTeamMultiChannel(ctx context.Context, cfg Config, cache *CacheLookup, hy
 			}
 
 			if route.CheckEOL {
-				active, reason := isJobsetActive(ctx, cache.client, cfg.HydraURL, route.HydraProject, route.HydraJobset)
+				active, reason := isJobsetActive(ctx, cache.client, cfg.HydraURL, route.HydraProject, route.HydraJobset, cfg.UserAgent)
 				if !active {
 					fmt.Fprintf(os.Stderr, "Skipping %s (%s): %s\n", target.Name, arch, reason)
 					continue
@@ -358,7 +421,11 @@ func checkTarget(
 	for _, item := range items {
 		var status, finalURL string
 
-		if narURL, ok := hits[item.Name]; ok {
+		if item.EvalFailed {
+			status = "Eval failed"
+			finalURL = fmt.Sprintf("%s/job/%s/%s/%s%s.%s/all",
+				cfg.HydraURL, route.HydraProject, route.HydraJobset, route.JobPrefix, item.Name, platform)
+		} else if narURL, ok := hits[item.Name]; ok {
 			status = "Succeeded"
 			finalURL = narURL
 		} else if cfg.CacheOnly {

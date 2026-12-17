@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>{{.Title}}</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090d13;
+      --surface: #0f141c;
+      --surface-2: #151c27;
+      --border: #232c3b;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --green: #238636;
+      --green-bright: #3fb950;
+      --red: #f85149;
+      --yellow: #e3b341;
+      --grey: #6e7681;
+      --empty: #18202c;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 28px 24px 56px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 22px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch {
+      width: 6px;
+      height: 14px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+    .swatch.ok { background: var(--green); }
+    .swatch.fail { background: var(--red); }
+    .swatch.eval { background: var(--yellow); }
+    .swatch.dep { background: var(--grey); }
+    .swatch.none { background: var(--empty); border: 1px solid var(--border); }
+
+    .btn, .input {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-family: var(--sans);
+      outline: none;
+    }
+    .input {
+      width: 210px;
+      font-family: var(--mono);
+    }
+    .input:focus, .btn:hover {
+      border-color: #3d4b63;
+    }
+    .btn {
+      cursor: pointer;
+      user-select: none;
+    }
+    .btn.active {
+      background: var(--surface-2);
+      border-color: #4f607d;
+    }
+
+    .summary-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .stat-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .stat-value {
+      margin-top: 4px;
+      font-size: 22px;
+      font-weight: 600;
+      font-family: var(--mono);
+    }
+    .stat-value.ok { color: var(--green-bright); }
+    .stat-value.fail { color: var(--red); }
+    .stat-value.eval { color: var(--yellow); }
+    .stat-value.dep { color: #9ea7b3; }
+
+    .arch-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px 18px;
+      margin-bottom: 18px;
+    }
+
+    .arch-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .arch-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .arch-name {
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 3px 9px;
+      border-radius: 6px;
+    }
+
+    .arch-counts {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      gap: 10px;
+    }
+    .c-ok { color: var(--green-bright); }
+    .c-fail { color: var(--red); }
+    .c-eval { color: var(--yellow); }
+    .c-dep { color: #9ea7b3; }
+
+    .inspector {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      min-height: 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .inspector-pkg {
+      color: var(--text);
+      font-weight: 600;
+    }
+    .inspector-chip {
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+    .inspector-chip.ok { border-color: rgba(46, 160, 67, 0.45); color: var(--green-bright); }
+    .inspector-chip.fail { border-color: rgba(248, 81, 73, 0.55); color: var(--red); }
+    .inspector-chip.eval { border-color: rgba(227, 179, 65, 0.55); color: var(--yellow); }
+    .inspector-chip.dep { border-color: rgba(110, 118, 129, 0.55); color: #b1bac4; }
+
+    .matrix {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+
+    .track-row {
+      display: grid;
+      grid-template-columns: 118px 1fr;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .track-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      text-align: right;
+    }
+
+    .track-cells {
+      display: grid;
+      grid-template-columns: repeat(var(--cols), minmax(2px, 1fr));
+      gap: 1px;
+      align-items: center;
+      min-width: 540px;
+    }
+
+    .tick {
+      display: block;
+      height: 16px;
+      border-radius: 2px;
+      text-decoration: none;
+      transition: transform 80ms ease, filter 80ms ease, opacity 120ms ease;
+    }
+
+    .tick.ok { background: var(--green); opacity: 0.78; }
+    .tick.fail { background: var(--red); }
+    .tick.eval { background: var(--yellow); }
+    .tick.dep { background: var(--grey); }
+    .tick.none { background: var(--empty); pointer-events: none; opacity: 0.65; }
+
+    .tick.dimmed { opacity: 0.14 !important; }
+    .tick.highlighted {
+      transform: scaleY(1.22);
+      filter: brightness(1.3);
+      opacity: 1 !important;
+      outline: 1px solid rgba(230, 237, 243, 0.6);
+      z-index: 2;
+    }
+
+    .issues-section {
+      margin-top: 28px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+
+    .issues-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .issues-head h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-weight: 600;
+    }
+
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--surface-2); }
+
+    .mono { font-family: var(--mono); font-size: 12px; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .badge.fail { background: rgba(248, 81, 73, 0.14); color: var(--red); border: 1px solid rgba(248, 81, 73, 0.35); }
+    .badge.eval { background: rgba(227, 179, 65, 0.14); color: var(--yellow); border: 1px solid rgba(227, 179, 65, 0.35); }
+    .badge.dep { background: rgba(110, 118, 129, 0.16); color: #b1bac4; border: 1px solid rgba(110, 118, 129, 0.35); }
+
+    a.job-link {
+      color: #79c0ff;
+      text-decoration: none;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    a.job-link:hover { text-decoration: underline; }
+
+    .empty-state {
+      color: var(--muted);
+      font-size: 13px;
+      padding: 12px 0;
+    }
+
+    @media (max-width: 720px) {
+      .track-row { grid-template-columns: 92px 1fr; }
+      .container { padding: 18px 14px 40px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>{{.Title}}</h1>
+        <p class="subtitle">Generated {{.GeneratedAt}} · {{len .Archs}} architectures · {{len .Channels}} channels</p>
+      </div>
+      <div class="controls">
+        <div class="legend">
+          <span class="legend-item"><span class="swatch ok"></span>Succeeded</span>
+          <span class="legend-item"><span class="swatch fail"></span>Failed</span>
+          <span class="legend-item"><span class="swatch eval"></span>Eval failure</span>
+          <span class="legend-item"><span class="swatch dep"></span>Dependency failed</span>
+          <span class="legend-item"><span class="swatch none"></span>N/A</span>
+        </div>
+        <input id="pkgFilter" class="input" type="search" placeholder="Filter package…" autocomplete="off" />
+        <button id="sortBtn" class="btn active" type="button" data-mode="issues">Sort: Issues first</button>
+      </div>
+    </header>
+
+    <section class="summary-bar">
+      <div class="stat-card">
+        <div class="stat-label">Succeeded</div>
+        <div class="stat-value ok">{{.Totals.Succeeded}}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Direct Failures</div>
+        <div class="stat-value fail">{{.Totals.Failed}}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Eval Failures</div>
+        <div class="stat-value eval">{{.Totals.EvalFailed}}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Dependency Failures</div>
+        <div class="stat-value dep">{{.Totals.DepFailed}}</div>
+      </div>
+    </section>
+
+    <main id="grids">
+      {{range $archIdx, $arch := .Archs}}
+      <section class="arch-card" data-arch="{{$arch.Name}}">
+        <div class="arch-head">
+          <div class="arch-title-wrap">
+            <span class="arch-name">{{$arch.Name}}</span>
+            <div class="arch-counts">
+              <span class="c-ok">{{$arch.Counts.Succeeded}} ok</span>
+              <span class="c-fail">{{$arch.Counts.Failed}} fail</span>
+              <span class="c-eval">{{$arch.Counts.EvalFailed}} eval</span>
+              <span class="c-dep">{{$arch.Counts.DepFailed}} dep</span>
+            </div>
+          </div>
+          <div class="inspector" data-inspector="{{$arch.Name}}">
+            <span>Hover a tick to inspect package across channels</span>
+          </div>
+        </div>
+
+        <div class="matrix" style="--cols: {{len $arch.Packages}};">
+          {{range $rowIdx, $row := $arch.Rows}}
+          <div class="track-row">
+            <span class="track-label">{{$row.Channel}}</span>
+            <div class="track-cells" data-channel="{{$row.Channel}}">
+              {{range $colIdx, $cell := $row.Cells}}
+              {{if eq $cell.Kind "none"}}
+              <span class="tick none" data-pkg="{{$cell.Package}}" data-col="{{$colIdx}}" data-alpha="{{$cell.AlphaIdx}}" data-issue="{{$cell.IssueIdx}}" data-kind="{{$cell.Kind}}" data-status="{{$cell.Status}}" title="{{$cell.Package}} · {{$row.Channel}}: {{$cell.Status}}"></span>
+              {{else}}
+              <a class="tick {{$cell.Kind}}" href="{{$cell.URL}}" target="_blank" rel="noopener" data-pkg="{{$cell.Package}}" data-col="{{$colIdx}}" data-alpha="{{$cell.AlphaIdx}}" data-issue="{{$cell.IssueIdx}}" data-kind="{{$cell.Kind}}" data-status="{{$cell.Status}}" title="{{$cell.Package}} · {{$row.Channel}}: {{$cell.Status}}"></a>
+              {{end}}
+              {{end}}
+            </div>
+          </div>
+          {{end}}
+        </div>
+      </section>
+      {{end}}
+    </main>
+
+    <section class="issues-section">
+      <div class="issues-head">
+        <h2>Failing &amp; Eval Issues ({{len .Issues}})</h2>
+        <div class="filter-pills">
+          <button class="btn active" type="button" data-status-filter="all">All</button>
+          <button class="btn" type="button" data-status-filter="fail">Failed</button>
+          <button class="btn" type="button" data-status-filter="eval">Eval failed</button>
+          <button class="btn" type="button" data-status-filter="dep">Dependency failed</button>
+        </div>
+      </div>
+
+      {{if .Issues}}
+      <table id="issuesTable">
+        <thead>
+          <tr>
+            <th>Package</th>
+            <th>Channel</th>
+            <th>Arch</th>
+            <th>Status</th>
+            <th>Hydra Job</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Issues}}
+          <tr data-pkg="{{.Package}}" data-kind="{{.Kind}}">
+            <td class="mono">{{.Package}}</td>
+            <td class="mono">{{.Channel}}</td>
+            <td class="mono">{{.Platform}}</td>
+            <td><span class="badge {{.Kind}}">{{.Status}}</span></td>
+            <td><a class="job-link" href="{{.URL}}" target="_blank" rel="noopener">{{.ShortURL}}</a></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+      {{else}}
+      <div class="empty-state">No failures across any checked channel or architecture.</div>
+      {{end}}
+    </section>
+  </div>
+
+  <script>
+    (() => {
+      const filterInput = document.getElementById("pkgFilter");
+      const sortBtn = document.getElementById("sortBtn");
+      const statusBtns = document.querySelectorAll("[data-status-filter]");
+      let activeStatus = "all";
+
+      // Column hover inspector across all channel tracks inside one arch card.
+      document.querySelectorAll(".arch-card").forEach((card) => {
+        const arch = card.dataset.arch;
+        const inspector = card.querySelector(`[data-inspector="${arch}"]`);
+        const defaultHint = inspector.innerHTML;
+
+        card.addEventListener("mouseover", (ev) => {
+          const tick = ev.target.closest(".tick");
+          if (!tick) return;
+          const pkg = tick.dataset.pkg;
+          card.querySelectorAll(".tick.highlighted").forEach((el) => el.classList.remove("highlighted"));
+          const siblings = card.querySelectorAll(`.tick[data-pkg="${CSS.escape(pkg)}"]`);
+          const chips = [];
+          siblings.forEach((el) => {
+            el.classList.add("highlighted");
+            const ch = el.closest(".track-cells").dataset.channel;
+            const kind = el.dataset.kind;
+            const st = el.dataset.status;
+            chips.push(`<span class="inspector-chip ${kind}">${ch}: ${st}</span>`);
+          });
+          inspector.innerHTML = `<span class="inspector-pkg">${pkg}</span>` + chips.join("");
+        });
+
+        card.addEventListener("mouseleave", () => {
+          card.querySelectorAll(".tick.highlighted").forEach((el) => el.classList.remove("highlighted"));
+          inspector.innerHTML = defaultHint;
+        });
+      });
+
+      function applyFilters() {
+        const q = filterInput.value.trim().toLowerCase();
+
+        document.querySelectorAll(".tick").forEach((el) => {
+          const match = !q || el.dataset.pkg.toLowerCase().includes(q);
+          el.classList.toggle("dimmed", !match);
+        });
+
+        document.querySelectorAll("#issuesTable tbody tr").forEach((tr) => {
+          const pkgMatch = !q || tr.dataset.pkg.toLowerCase().includes(q);
+          const statusMatch = activeStatus === "all" || tr.dataset.kind === activeStatus;
+          tr.style.display = pkgMatch && statusMatch ? "" : "none";
+        });
+      }
+
+      filterInput.addEventListener("input", applyFilters);
+
+      statusBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          statusBtns.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          activeStatus = btn.dataset.statusFilter;
+          applyFilters();
+        });
+      });
+
+      sortBtn.addEventListener("click", () => {
+        const mode = sortBtn.dataset.mode === "issues" ? "alpha" : "issues";
+        sortBtn.dataset.mode = mode;
+        sortBtn.textContent = mode === "issues" ? "Sort: Issues first" : "Sort: Alphabetical";
+        sortBtn.classList.toggle("active", mode === "issues");
+
+        document.querySelectorAll(".track-cells").forEach((track) => {
+          const ticks = Array.from(track.children);
+          ticks.sort((a, b) => {
+            const key = mode === "issues" ? "issue" : "alpha";
+            return Number(a.dataset[key]) - Number(b.dataset[key]);
+          });
+          track.append(...ticks);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
