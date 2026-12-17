@@ -18,22 +18,6 @@ import (
 //go:embed report.html
 var reportHTMLTemplate string
 
-//go:embed report_bands.html
-var reportBandsHTMLTemplate string
-
-//go:embed report_telemetry.html
-var reportTelemetryHTMLTemplate string
-
-//go:embed report_phosphor.html
-var reportPhosphorHTMLTemplate string
-
-var builtinReportUIs = map[string]string{
-	"spectrum":  reportHTMLTemplate,
-	"bands":     reportBandsHTMLTemplate,
-	"telemetry": reportTelemetryHTMLTemplate,
-	"phosphor":  reportPhosphorHTMLTemplate,
-}
-
 type StatusCounts struct {
 	Succeeded  int
 	Failed     int
@@ -55,51 +39,11 @@ type ChannelRow struct {
 	Cells   []GridCell
 }
 
-type ArchBand struct {
-	Start     int
-	End       int
-	Width     int
-	SlotWidth int
-	FirstPkg  string
-	LastPkg   string
-	Rows      []ChannelRow
-}
-
 type ArchGrid struct {
 	Name     string
 	Packages []string
 	Rows     []ChannelRow
 	Counts   StatusCounts
-}
-
-// Bands splits an architecture's package columns into fixed-width visual bands
-// so each vertical capsule stays readable instead of shrinking to hairlines.
-func (a ArchGrid) Bands(size int) []ArchBand {
-	n := len(a.Packages)
-	if n == 0 || size <= 0 {
-		return nil
-	}
-	var bands []ArchBand
-	for start := 0; start < n; start += size {
-		end := min(start+size, n)
-		rows := make([]ChannelRow, 0, len(a.Rows))
-		for _, r := range a.Rows {
-			rows = append(rows, ChannelRow{
-				Channel: r.Channel,
-				Cells:   r.Cells[start:end],
-			})
-		}
-		bands = append(bands, ArchBand{
-			Start:     start + 1,
-			End:       end,
-			Width:     end - start,
-			SlotWidth: size,
-			FirstPkg:  a.Packages[start],
-			LastPkg:   a.Packages[end-1],
-			Rows:      rows,
-		})
-	}
-	return bands
 }
 
 type IssueRow struct {
@@ -358,26 +302,7 @@ func buildReportView(title string, entries []CheckEntry) ReportView {
 }
 
 func renderHTMLReport(outPath, title string, entries []CheckEntry) error {
-	return renderHTMLReportWithOptions(outPath, title, "spectrum", "", entries)
-}
-
-func renderHTMLReportWithOptions(outPath, title, uiName, templatePath string, entries []CheckEntry) error {
-	tmplText := ""
-	if templatePath != "" {
-		raw, err := os.ReadFile(templatePath)
-		if err != nil {
-			return fmt.Errorf("reading template %s: %w", templatePath, err)
-		}
-		tmplText = string(raw)
-	} else {
-		var ok bool
-		tmplText, ok = builtinReportUIs[uiName]
-		if !ok {
-			return fmt.Errorf("unknown UI %q (choose: spectrum, bands, telemetry, phosphor)", uiName)
-		}
-	}
-
-	tmpl, err := template.New("report").Parse(tmplText)
+	tmpl, err := template.New("report").Parse(reportHTMLTemplate)
 	if err != nil {
 		return fmt.Errorf("parsing HTML template: %w", err)
 	}
@@ -412,8 +337,6 @@ func runReportSubcommand(args []string) int {
 		outFile       string
 		jsonOut       string
 		title         string
-		uiName        string
-		templatePath  string
 		team          string
 		pkgsFile      string
 		channelsFlag  string
@@ -434,8 +357,6 @@ func runReportSubcommand(args []string) int {
 	fs.StringVar(&outFile, "out", "dist/index.html", "Output HTML file path")
 	fs.StringVar(&jsonOut, "json-out", "", "Optional path to also write raw JSON entries when running live checks")
 	fs.StringVar(&title, "title", "NGI · Nixpkgs Hydra Build Matrix", "Dashboard page title")
-	fs.StringVar(&uiName, "ui", "spectrum", "Built-in UI preset: spectrum, bands, telemetry, phosphor")
-	fs.StringVar(&templatePath, "template", "", "Path to a custom Go HTML template overriding -ui")
 
 	fs.StringVar(&team, "team", "", "Nixpkgs team to evaluate live if -in is not provided")
 	fs.StringVar(&pkgsFile, "file", "", "Pre-generated packages JSON file if -in is not provided")
@@ -514,7 +435,7 @@ func runReportSubcommand(args []string) int {
 		}
 	}
 
-	if err := renderHTMLReportWithOptions(outFile, title, uiName, templatePath, entries); err != nil {
+	if err := renderHTMLReport(outFile, title, entries); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		return 2
 	}
