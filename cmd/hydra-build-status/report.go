@@ -35,8 +35,21 @@ type GridCell struct {
 }
 
 type ChannelRow struct {
-	Channel string
-	Cells   []GridCell
+	Channel      string
+	ShortChannel string
+	Cells        []GridCell
+}
+
+// shortChannelName returns compact channel labels for narrow mobile screens.
+func shortChannelName(ch string) string {
+	switch ch {
+	case "master":
+		return "m"
+	case "nixos-unstable":
+		return "nu"
+	default:
+		return strings.TrimPrefix(ch, "nixos-")
+	}
 }
 
 type ArchGrid struct {
@@ -264,8 +277,9 @@ func buildReportView(title string, entries []CheckEntry) ReportView {
 			}
 
 			rows = append(rows, ChannelRow{
-				Channel: ch,
-				Cells:   cells,
+				Channel:      ch,
+				ShortChannel: shortChannelName(ch),
+				Cells:        cells,
 			})
 		}
 

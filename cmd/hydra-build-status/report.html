@@ -159,19 +159,64 @@
     }
     .arch-pane:last-child { border-bottom: none; }
 
+    summary.block-summary {
+      list-style: none;
+      cursor: pointer;
+      user-select: none;
+    }
+    summary.block-summary::-webkit-details-marker { display: none; }
+    .twisty {
+      color: var(--muted);
+      display: inline-block;
+      width: 12px;
+      text-align: center;
+    }
+    .twisty::before { content: "▸"; }
+    details[open] > summary.block-summary .twisty::before { content: "▾"; }
+
     .pane-top {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
+    }
+    details[open] > summary.block-summary .pane-top {
       margin-bottom: 8px;
+    }
+
+    .pane-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
     }
 
     .pane-name {
       font-weight: 700;
       color: var(--text);
     }
+
+    .health-meter {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .meter-track {
+      width: 96px;
+      height: 6px;
+      background: var(--none);
+      border: 1px solid var(--line);
+      overflow: hidden;
+      display: flex;
+    }
+    .meter-seg { height: 100%; }
+    .m-ok { background: var(--ok); }
+    .m-fail { background: var(--fail); }
+    .m-eval { background: var(--eval); }
+    .m-dep { background: var(--dep); }
 
     .pane-stats {
       display: flex;
@@ -196,8 +241,18 @@
     }
 
     .rows-wrap {
+      position: relative;
       overflow-x: auto;
       padding: 2px 0;
+    }
+
+    .col-cursor {
+      display: none;
+      position: absolute;
+      pointer-events: none;
+      border: 1px solid rgba(230, 237, 243, 0.72);
+      border-radius: 3px;
+      z-index: 4;
     }
 
     .ch-line {
@@ -214,7 +269,9 @@
       text-align: right;
       color: var(--muted);
       font-size: 11px;
+      white-space: nowrap;
     }
+    .ch-short { display: none; }
 
     .slashes {
       display: grid;
@@ -241,11 +298,8 @@
     .sl.col-hidden { display: none !important; }
     .sl.kind-muted { opacity: 0.07 !important; pointer-events: none; }
     .sl.cross {
-      transform: scaleY(1.22);
       filter: brightness(1.3);
       opacity: 1 !important;
-      outline: 1px solid rgba(230, 237, 243, 0.65);
-      z-index: 4;
     }
 
     .crosshair-box {
@@ -257,10 +311,10 @@
 
     .crosshair-hdr {
       display: flex;
-      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
+      min-height: 20px;
       margin-bottom: 8px;
       color: var(--muted);
     }
@@ -269,6 +323,14 @@
       color: var(--text);
       font-weight: 700;
       font-size: 13px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #crossState {
+      white-space: nowrap;
+      flex-shrink: 0;
     }
 
     .mini-matrix {
@@ -307,6 +369,8 @@
       justify-content: space-between;
       align-items: center;
       gap: 10px;
+    }
+    details[open] > summary.block-summary .issues-hdr {
       margin-bottom: 10px;
     }
     .issues-hdr h2 {
@@ -314,6 +378,9 @@
       font-size: 13px;
       text-transform: uppercase;
       letter-spacing: 0.04em;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
     }
 
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -326,6 +393,18 @@
     tr:hover td { background: var(--panel-2); }
     a.url { color: #79c0ff; text-decoration: none; }
     a.url:hover { text-decoration: underline; }
+
+    @media (max-width: 720px) {
+      .frame { padding: 12px 10px 36px; }
+      .ch-full { display: none; }
+      .ch-short { display: inline; }
+      .ch-line {
+        grid-template-columns: 44px 1fr;
+        gap: 6px;
+        min-width: min(460px, calc(var(--cols) * 12px));
+      }
+      .crosshair-hdr { flex-wrap: wrap; }
+    }
   </style>
 </head>
 <body>
@@ -353,25 +432,43 @@
         <span id="crossPkg" class="crosshair-pkg">Hover or press j / k to inspect a package across all architectures</span>
         <span id="crossState"></span>
       </div>
-      <div class="mini-matrix" id="crossGrid"></div>
+      <div class="mini-matrix" id="crossGrid">
+        {{range $arch := .Archs}}
+        <div class="mini-card">
+          <div class="mini-arch">{{$arch.Name}}</div>
+          {{range $row := $arch.Rows}}
+          <div class="mini-row"><span>{{$row.Channel}}</span><span style="color:var(--muted);">—</span></div>
+          {{end}}
+        </div>
+        {{end}}
+      </div>
     </section>
 
     <main class="grid-stack">
       {{range $arch := .Archs}}
-      <section class="arch-pane" data-arch="{{$arch.Name}}">
-        <div class="pane-top">
-          <span class="pane-name">{{$arch.Name}}</span>
-          <div class="pane-stats">
-            <button class="stat-btn ok-c" type="button" data-toggle-kind="ok" aria-pressed="true" title="Toggle Succeeded">ok={{$arch.Counts.Succeeded}}</button>
-            <button class="stat-btn fail-c" type="button" data-toggle-kind="fail" aria-pressed="true" title="Toggle Failed">fail={{$arch.Counts.Failed}}</button>
-            <button class="stat-btn eval-c" type="button" data-toggle-kind="eval" aria-pressed="true" title="Toggle Eval failed">eval={{$arch.Counts.EvalFailed}}</button>
-            <button class="stat-btn dep-c" type="button" data-toggle-kind="dep" aria-pressed="true" title="Toggle Dependency failed">dep={{$arch.Counts.DepFailed}}</button>
+      <details class="arch-pane" open data-arch="{{$arch.Name}}">
+        <summary class="block-summary">
+          <div class="pane-top">
+            <div class="pane-left">
+              <span class="pane-name"><span class="twisty"></span> {{$arch.Name}}</span>
+              <div class="health-meter" data-meter-ok="{{$arch.Counts.Succeeded}}" data-meter-fail="{{$arch.Counts.Failed}}" data-meter-eval="{{$arch.Counts.EvalFailed}}" data-meter-dep="{{$arch.Counts.DepFailed}}">
+                <div class="meter-track"></div>
+                <span class="meter-pct"></span>
+              </div>
+            </div>
+            <div class="pane-stats">
+              <button class="stat-btn ok-c" type="button" data-toggle-kind="ok" aria-pressed="true" title="Toggle Succeeded">ok={{$arch.Counts.Succeeded}}</button>
+              <button class="stat-btn fail-c" type="button" data-toggle-kind="fail" aria-pressed="true" title="Toggle Failed">fail={{$arch.Counts.Failed}}</button>
+              <button class="stat-btn eval-c" type="button" data-toggle-kind="eval" aria-pressed="true" title="Toggle Eval failed">eval={{$arch.Counts.EvalFailed}}</button>
+              <button class="stat-btn dep-c" type="button" data-toggle-kind="dep" aria-pressed="true" title="Toggle Dependency failed">dep={{$arch.Counts.DepFailed}}</button>
+            </div>
           </div>
-        </div>
+        </summary>
         <div class="rows-wrap" style="--cols: {{len $arch.Packages}};" data-orig-cols="{{len $arch.Packages}}">
+          <div class="col-cursor" aria-hidden="true"></div>
           {{range $row := $arch.Rows}}
           <div class="ch-line">
-            <span class="ch-lbl">{{$row.Channel}}</span>
+            <span class="ch-lbl"><span class="ch-full">{{$row.Channel}}</span><span class="ch-short" aria-hidden="true">{{$row.ShortChannel}}</span></span>
             <div class="slashes" data-channel="{{$row.Channel}}">
               {{range $cell := $row.Cells}}
               {{if eq $cell.Kind "none"}}
@@ -384,20 +481,22 @@
           </div>
           {{end}}
         </div>
-      </section>
+      </details>
       {{end}}
     </main>
 
-    <section class="issues-box">
-      <div class="issues-hdr">
-        <h2>Issues ({{len .Issues}})</h2>
-        <div class="hdr-right">
-          <button class="t-btn active" type="button" data-status-filter="all">all</button>
-          <button class="t-btn" type="button" data-status-filter="fail">fail</button>
-          <button class="t-btn" type="button" data-status-filter="eval">eval</button>
-          <button class="t-btn" type="button" data-status-filter="dep">dep</button>
+    <details class="issues-box" open>
+      <summary class="block-summary">
+        <div class="issues-hdr">
+          <h2><span class="twisty"></span> Issues ({{len .Issues}})</h2>
+          <div class="hdr-right">
+            <button class="t-btn active" type="button" data-status-filter="all">all</button>
+            <button class="t-btn" type="button" data-status-filter="fail">fail</button>
+            <button class="t-btn" type="button" data-status-filter="eval">eval</button>
+            <button class="t-btn" type="button" data-status-filter="dep">dep</button>
+          </div>
         </div>
-      </div>
+      </summary>
 
       {{if .Issues}}
       <table id="issTbl">
@@ -415,11 +514,27 @@
         </tbody>
       </table>
       {{end}}
-    </section>
+    </details>
   </div>
 
   <script>
     (() => {
+      // Populate per-arch percentage health meters.
+      document.querySelectorAll(".health-meter").forEach((m) => {
+        const ok = Number(m.dataset.meterOk) || 0;
+        const fail = Number(m.dataset.meterFail) || 0;
+        const ev = Number(m.dataset.meterEval) || 0;
+        const dep = Number(m.dataset.meterDep) || 0;
+        const total = ok + fail + ev + dep || 1;
+        const pct = ((ok / total) * 100).toFixed(1);
+        m.querySelector(".meter-track").innerHTML =
+          `<div class="meter-seg m-ok" style="width:${(ok / total) * 100}%"></div>` +
+          `<div class="meter-seg m-fail" style="width:${(fail / total) * 100}%"></div>` +
+          `<div class="meter-seg m-eval" style="width:${(ev / total) * 100}%"></div>` +
+          `<div class="meter-seg m-dep" style="width:${(dep / total) * 100}%"></div>`;
+        m.querySelector(".meter-pct").textContent = `${pct}% passing`;
+      });
+
       const qInput = document.getElementById("qInput");
       const sortToggle = document.getElementById("sortToggle");
       const filterBtns = document.querySelectorAll("[data-status-filter]");
@@ -428,11 +543,60 @@
       const crossPkg = document.getElementById("crossPkg");
       const crossState = document.getElementById("crossState");
       const crossGrid = document.getElementById("crossGrid");
+      const initialCrossHTML = crossGrid.innerHTML;
 
       let activeKind = "all";
       let pinnedPkg = "";
+      let pinnedArch = "";
+      let activeInspectArch = "";
       let issuePkgs = Array.from(new Set(Array.from(document.querySelectorAll("#issTbl tbody tr")).map((r) => r.dataset.pkg)));
       let issueCursor = -1;
+
+      function hideColumnCursors() {
+        document.querySelectorAll(".col-cursor").forEach((c) => {
+          c.style.display = "none";
+        });
+      }
+
+      function positionColumnCursor(pkg, targetArch) {
+        hideColumnCursors();
+        if (!pkg) return;
+
+        let pane = targetArch ? document.querySelector(`.arch-pane[data-arch="${CSS.escape(targetArch)}"]`) : null;
+        if (!pane || !pane.open) {
+          pane = Array.from(document.querySelectorAll(".arch-pane[open]")).find((p) => {
+            const cells = p.querySelectorAll(`.sl[data-pkg="${CSS.escape(pkg)}"]:not(.col-hidden)`);
+            return cells.length > 0;
+          }) || null;
+        }
+        if (!pane || !pane.open) return;
+
+        const wrap = pane.querySelector(".rows-wrap");
+        const cursor = wrap.querySelector(".col-cursor");
+        const cells = Array.from(wrap.querySelectorAll(`.sl[data-pkg="${CSS.escape(pkg)}"]:not(.col-hidden)`));
+        if (!cursor || cells.length === 0) return;
+
+        const wrapRect = wrap.getBoundingClientRect();
+        let minLeft = Infinity;
+        let maxRight = -Infinity;
+        let minTop = Infinity;
+        let maxBottom = -Infinity;
+        cells.forEach((el) => {
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return;
+          minLeft = Math.min(minLeft, r.left);
+          maxRight = Math.max(maxRight, r.right);
+          minTop = Math.min(minTop, r.top);
+          maxBottom = Math.max(maxBottom, r.bottom);
+        });
+        if (!Number.isFinite(minLeft)) return;
+
+        cursor.style.left = `${minLeft - wrapRect.left + wrap.scrollLeft - 2}px`;
+        cursor.style.top = `${minTop - wrapRect.top - 2}px`;
+        cursor.style.width = `${Math.max(4, maxRight - minLeft + 4)}px`;
+        cursor.style.height = `${maxBottom - minTop + 4}px`;
+        cursor.style.display = "block";
+      }
 
       function colorClass(kind) {
         if (kind === "ok") return "ok-c";
@@ -442,12 +606,14 @@
         return "";
       }
 
-      function inspectPkg(pkg, pinned) {
+      function inspectPkg(pkg, pinned, targetArch = "") {
         document.querySelectorAll(".sl.cross").forEach((el) => el.classList.remove("cross"));
+        activeInspectArch = targetArch;
         if (!pkg) {
+          hideColumnCursors();
           crossPkg.textContent = "Hover or press j / k to inspect a package across all architectures";
           crossState.textContent = "";
-          crossGrid.innerHTML = "";
+          crossGrid.innerHTML = initialCrossHTML;
           return;
         }
         crossPkg.textContent = pkg;
@@ -455,8 +621,10 @@
 
         const byArch = new Map();
         document.querySelectorAll(`.sl[data-pkg="${CSS.escape(pkg)}"]`).forEach((el) => {
-          el.classList.add("cross");
           const arch = el.closest(".arch-pane").dataset.arch;
+          if (!targetArch || arch === targetArch) {
+            el.classList.add("cross");
+          }
           const ch = el.closest(".slashes").dataset.channel;
           if (!byArch.has(arch)) byArch.set(arch, []);
           byArch.get(arch).push({
@@ -478,6 +646,7 @@
           html += `</div>`;
         });
         crossGrid.innerHTML = html;
+        positionColumnCursor(pkg, targetArch);
       }
 
       function syncGlobalButtons() {
@@ -525,7 +694,9 @@
         archControllers.set(arch, { enabled: enabledKinds, setKind });
 
         pane.querySelectorAll("[data-toggle-kind]").forEach((btn) => {
-          btn.addEventListener("click", () => {
+          btn.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
             const kind = btn.dataset.toggleKind;
             setKind(kind, !enabledKinds.has(kind));
             syncGlobalButtons();
@@ -548,14 +719,32 @@
       document.querySelector(".grid-stack").addEventListener("mouseover", (ev) => {
         if (pinnedPkg) return;
         const sl = ev.target.closest(".sl");
-        if (sl) inspectPkg(sl.dataset.pkg, false);
+        if (sl) {
+          const arch = sl.closest(".arch-pane").dataset.arch;
+          inspectPkg(sl.dataset.pkg, false, arch);
+        }
+      });
+
+      document.querySelector(".grid-stack").addEventListener("mouseleave", () => {
+        if (!pinnedPkg) inspectPkg("", false);
       });
 
       document.querySelector(".grid-stack").addEventListener("click", (ev) => {
         const sl = ev.target.closest(".sl");
         if (!sl) return;
         pinnedPkg = sl.dataset.pkg;
-        inspectPkg(pinnedPkg, true);
+        pinnedArch = sl.closest(".arch-pane").dataset.arch;
+        inspectPkg(pinnedPkg, true, pinnedArch);
+      });
+
+      document.querySelectorAll(".arch-pane").forEach((pane) => {
+        pane.addEventListener("toggle", () => {
+          if (pinnedPkg) positionColumnCursor(pinnedPkg, pinnedArch);
+        });
+      });
+
+      window.addEventListener("resize", () => {
+        if (pinnedPkg) positionColumnCursor(pinnedPkg, pinnedArch);
       });
 
       function applyFilters() {
@@ -571,12 +760,17 @@
           const archEnabled = !ctrl || ctrl.enabled.has(tr.dataset.kind);
           tr.style.display = pkgOk && kindOk && archEnabled ? "" : "none";
         });
+        if (pinnedPkg) positionColumnCursor(pinnedPkg, pinnedArch);
       }
 
       qInput.addEventListener("input", applyFilters);
+      qInput.addEventListener("search", applyFilters);
+      qInput.addEventListener("change", applyFilters);
 
       filterBtns.forEach((btn) => {
-        btn.addEventListener("click", () => {
+        btn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
           filterBtns.forEach((b) => b.classList.remove("active"));
           btn.classList.add("active");
           activeKind = btn.dataset.statusFilter;
@@ -594,6 +788,7 @@
           nodes.sort((a, b) => Number(a.dataset[mode === "issues" ? "issue" : "alpha"]) - Number(b.dataset[mode === "issues" ? "issue" : "alpha"]));
           row.append(...nodes);
         });
+        if (pinnedPkg) positionColumnCursor(pinnedPkg, pinnedArch);
       });
 
       document.addEventListener("keydown", (ev) => {
@@ -603,8 +798,14 @@
           return;
         }
         if (ev.key === "Escape") {
+          ev.preventDefault();
           pinnedPkg = "";
+          pinnedArch = "";
           issueCursor = -1;
+          if (qInput.value !== "") {
+            qInput.value = "";
+            applyFilters();
+          }
           if (document.activeElement === qInput) qInput.blur();
           inspectPkg("", false);
           return;
@@ -613,10 +814,12 @@
         if (ev.key === "j" || ev.key === "ArrowRight") {
           issueCursor = (issueCursor + 1) % issuePkgs.length;
           pinnedPkg = issuePkgs[issueCursor];
+          pinnedArch = "";
           inspectPkg(pinnedPkg, true);
         } else if (ev.key === "k" || ev.key === "ArrowLeft") {
           issueCursor = (issueCursor - 1 + issuePkgs.length) % issuePkgs.length;
           pinnedPkg = issuePkgs[issueCursor];
+          pinnedArch = "";
           inspectPkg(pinnedPkg, true);
         }
       });
